@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5f8b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mots">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Mots quotidiens</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#1c2430;--mute:#6b7685;--line:#dfe4ea;--acc:#1f5f8b;--acc2:#e3eef7;--ok:#2e7d4f;--warn:#b3541e;--sep:#9b2c2c}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--acc);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;display:flex;align-items:center;gap:8px}
+header h1{font-size:18px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;padding:8px 10px;font-size:15px}
+main{padding:10px 10px calc(env(safe-area-inset-bottom) + 90px);max-width:720px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.pt{display:flex;gap:10px;align-items:center}
+.pt .room{font-weight:700;font-size:18px;min-width:56px}
+.pt .info{flex:1;min-width:0}
+.pt .sub{color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{display:inline-block;font-size:12px;border-radius:10px;padding:2px 8px;margin-left:4px;vertical-align:middle}
+.b-ok{background:#e2f3e8;color:var(--ok)}.b-todo{background:#fbeee4;color:var(--warn)}.b-sep{background:#f8e1e1;color:var(--sep)}.b-mis{background:var(--acc2);color:var(--acc)}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 14px;font-size:15px;color:var(--ink)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.danger{color:var(--sep)}
+.btn.sm{padding:6px 10px;font-size:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:8px 10px calc(env(safe-area-inset-bottom) + 8px);display:flex;gap:8px;z-index:6}
+.bar .btn{flex:1}
+h2{font-size:15px;margin:4px 0 8px;color:var(--acc);text-transform:uppercase;letter-spacing:.03em}
+h3{font-size:14px;margin:12px 0 6px;color:var(--mute)}
+.item{padding:6px 0;border-top:1px dashed var(--line)}
+.item:first-of-type{border-top:0}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:#fff;border-radius:18px;padding:8px 12px;font-size:14px;line-height:1.2;text-align:left}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.chip.sm{padding:5px 10px;font-size:13px}
+.fields{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;padding-left:4px}
+.fields label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:2px}
+input,select,textarea{font:inherit;font-size:16px;border:1px solid var(--line);border-radius:8px;padding:7px 8px;background:#fff;color:var(--ink)}
+textarea{width:100%;min-height:60px;resize:vertical}
+input[type=date]{min-height:36px}
+.free{margin-top:6px}
+.free textarea{min-height:38px;font-size:15px}
+pre.mot{white-space:pre-wrap;font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;background:#fbfcfd;border:1px solid var(--line);border-radius:8px;padding:10px;margin:0}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
+.toast.show{opacity:1}
+.tabs{display:flex;gap:6px;margin-bottom:8px}
+.tabs .chip{flex:1;text-align:center}
+.mis{display:flex;gap:8px;align-items:flex-start;padding:6px 0}
+.mis input{margin-top:3px;width:20px;height:20px}
+.mis.done span{text-decoration:line-through;color:var(--mute)}
+.mute{color:var(--mute);font-size:13px}
+.empty{text-align:center;color:var(--mute);padding:30px 10px}
+.switch{display:flex;align-items:center;gap:8px;font-weight:600}
+.switch input{width:22px;height:22px}
+.sep-card{border-color:#e7b9b9}
+.list button.opt{display:block;width:100%;text-align:left;margin:4px 0}
+</style>
+</head>
+<body>
+<header><button id="back" hidden>‹</button><h1 id="title">Mots quotidiens</h1><span id="hdr"></span></header>
+<main id="app"></main>
+<div class="bar" id="bar"></div>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+/* ================= Catalogue (modèle validé) ================= */
+const INTERV = {
+  "Froid": {
+    "Membre inférieur": ["PTH sur coxarthrose","PTG sur gonarthrose","Reprise de PTH","Reprise de PTG","Ligamentoplastie du LCA","Arthroscopie du genou"],
+    "Membre supérieur": ["Prothèse totale d'épaule","Réparation de la coiffe des rotateurs","Libération du nerf médian au canal carpien"],
+    "Rachis": ["Arthrodèse lombaire","Cure de hernie discale","Recalibrage lombaire"]
+  },
+  "Urgences": {
+    "Membre inférieur": ["Réduction et ostéosynthèse de fracture pertrochantérienne par clou gamma court","PTH sur fracture du col du fémur","Ostéosynthèse de fracture bimalléolaire","Enclouage centromédullaire de fracture diaphysaire du fémur","Enclouage centromédullaire de fracture diaphysaire du tibia","Lavage-débridement","Amputation"],
+    "Membre supérieur": ["Ostéosynthèse de fracture de l'extrémité distale du radius par plaque antérieure","Ostéosynthèse de fracture de l'extrémité supérieure de l'humérus","Lavage-débridement"],
+    "Rachis": ["Ostéosynthèse percutanée de fracture vertébrale","Arthrodèse pour fracture vertébrale","Lavage-débridement"]
+  }
+};
+/* Jetons : {d:nom} date · {n:nom} court · {t:nom} texte · {c:a|b} choix · {s:nom=a|b} texte avec suggestions · {J:nom} J calculé depuis la date "nom" · {e} accord féminin */
+const SECTIONS = [
+  {id:"gen", title:"Sur le plan général", items:[
+    {id:"douleur", v:["Douleurs bien contrôlées","Douleurs partiellement contrôlées, adaptation des antalgiques","Douleurs mal contrôlées"]},
+    {id:"mollets", v:["Mollets souples et indolores","Mollet {c:gauche|droit} sensible"], mission:{1:"Lancer un écho-doppler veineux"}},
+    {id:"pansement", v:["Pansement propre et sec","Pansement souillé, refait ce jour","Écoulement cicatriciel {t:aspect}"]},
+    {id:"pansref", v:["Pansement refait {c:aujourd'hui|hier|avant-hier}"], roll:true},
+    {id:"cicatrice", v:["Cicatrice propre, sans signe inflammatoire","Cicatrice inflammatoire","Cicatrice non vue"]},
+    {id:"deficit", v:["Pas de déficit sensitivo-moteur en aval","Déficit {t:description}"]},
+    {id:"hemo", v:["Hémodynamique stable, apyrétique"]},
+    {id:"confusion", v:["Pas de confusion","Confusion"]}
+  ]},
+  {id:"inf", title:"Sur le plan infectieux :", septic:true, items:[
+    {id:"prel", v:["Prélèvements per-opératoires du {d:date} : en cours","Prélèvements per-opératoires du {d:date} : stériles","Prélèvements per-opératoires du {d:date} : positifs à {t:germe(s)}"]},
+    {id:"atb", v:["Antibiothérapie : J{J:début} de {t:molécule(s) + posologie}, débutée le {d:début}, durée prévue {n:semaines} semaines"]},
+    {id:"avisinf", v:["Avis infectiologique du {d:date} : {t:conclusion}"]},
+    {id:"evol", v:["Évolution clinique favorable","Évolution clinique stationnaire","Évolution clinique défavorable"]},
+    {id:"voie", v:["PICC line posé le {d:date}","Midline posé le {d:date}","VVP posée le {d:date}"]}
+  ]},
+  {id:"bio", title:"Sur le plan biologique (dernier bilan en date du {d:bilan}) :", items:[
+    {id:"hb", v:["Hb {n:g/dL} g/dL","Hb {n:g/dL} g/dL, stable","Hb {n:g/dL} g/dL, en baisse","Hb {n:g/dL} g/dL, en hausse"]},
+    {id:"crp", v:["Pas de syndrome inflammatoire biologique","CRP {n:mg/L} mg/L, en baisse","CRP {n:mg/L} mg/L, en hausse"]},
+    {id:"rein", v:["Fonction rénale normale","Créatinine {n:µmol/L} µmol/L"]},
+    {id:"iono", v:["Ionogramme normal","Ionogramme : {t:anomalie}"]},
+    {id:"transf", v:["Transfusion de {n:nb} CGR le {d:date}"]},
+    {id:"pasbilan", v:["Pas de bilan ce jour, prochain bilan le {d:date}"]}
+  ]},
+  {id:"img", title:"Imagerie :", items:[
+    {id:"radiopo", v:["Radio en post opératoire immédiat satisfaisante"]},
+    {id:"radioctl", v:["En attente de la radio de contrôle avant sortie","Radio de contrôle satisfaisante","Radio de contrôle : {t:anomalie}"]},
+    {id:"autreimg", v:["{c:Scanner|Échographie|Écho-doppler} : {t:résultat}"]}
+  ]},
+  {id:"reed", title:"Rééducation", items:[
+    {id:"lever", v:["Ne s'est pas encore levé{e} avec les kinés"]},
+    {id:"progres", v:["S'est assis{e} au bord du lit","Premier lever au fauteuil","Marche avec {c:déambulateur|cannes|sans aide} sur {t:distance}"]}
+  ]},
+  {id:"aut", title:"Autres :", items:[
+    {id:"transit", v:["Reprise des selles et de la miction ok","Pas de reprise des selles depuis {n:jours} jours","Rétention urinaire, sondage"]},
+    {id:"fievre", v:["{n:nb} épisode fébrile {c:hier|cette nuit}, non récidivant","{n:nb} épisodes fébriles {c:hier|cette nuit}, récidivants"]},
+    {id:"avis", v:["Avis {s:spécialité=gériatrique|cardiologique|infectiologique|anesthésique|néphrologique} en attente","Avis {s:spécialité=gériatrique|cardiologique|infectiologique|anesthésique|néphrologique} réalisé le {d:date} : {t:conclusion}"]},
+    {id:"sortie", v:["Projet de sortie : {c:domicile|SSR|EHPAD}, date prévue le {d:date}","Demande de SSR en cours"]}
+  ]}
+];
+const QUICK=["Demander avis","Prescrire bilan","Prescrire radio de contrôle","Appeler la famille","Demande de SSR","Revoir le pansement","Ordonnance de sortie"];
+const ITEM = {}; SECTIONS.forEach(s=>s.items.forEach(it=>ITEM[it.id]=it));
+
+/* ================= Données ================= */
+const KEY="motsq_v1";
+let DB = load();
+function load(){try{return JSON.parse(localStorage.getItem(KEY))||{patients:[],custom:[]}}catch(e){return {patients:[],custom:[]}}}
+function save(){localStorage.setItem(KEY,JSON.stringify(DB))}
+const uid=()=>Math.random().toString(36).slice(2,10);
+const pad=n=>String(n).padStart(2,"0");
+const iso=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const today=()=>iso(new Date());
+const fr=s=>{if(!s)return"…";const[y,m,d]=s.split("-");return d+"/"+m};
+const frFull=s=>{const[y,m,d]=s.split("-");return d+"/"+m+"/"+y};
+const dayDiff=(a,b)=>Math.round((Date.UTC(...b.split("-").map((x,i)=>i==1?x-1:+x))-Date.UTC(...a.split("-").map((x,i)=>i==1?x-1:+x)))/864e5);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+let DAY = today();
+let view = {name:"list"};
+
+/* ================= Mot ================= */
+function getMot(p, day, create){
+  p.mots=p.mots||{};
+  if(p.mots[day]||!create) return p.mots[day];
+  const prev=Object.keys(p.mots).filter(d=>d<day).sort().pop();
+  let m = prev? JSON.parse(JSON.stringify(p.mots[prev])) : {sel:{},f:{},sf:{},free:""};
+  if(prev){ // décalage automatique « pansement refait »
+    const gap=dayDiff(prev,day);
+    const opts=["aujourd'hui","hier","avant-hier"];
+    const f=m.f.pansref;
+    if(f && m.sel.pansref!==undefined){
+      const k=Object.keys(f).find(k=>k.startsWith("c"));
+      if(k){const i=opts.indexOf(f[k])+gap; if(i>2){delete m.sel.pansref} else f[k]=opts[i];}
+    }
+    m.free=""; // infos du jour : on repart à vide
+    m.copiedFrom=prev;
+  }
+  p.mots[day]=m; save(); return m;
+}
+function tokens(tpl){const r=[];tpl.replace(/\{(\w):?([^}]*)\}|\{e\}/g,(all,k,a,off)=>{r.push({all,k:k||"e",a,off});});return r;}
+function fieldKey(t,i){return t.k+i+":"+(t.k==="c"?"":t.a.split("=")[0])}
+function fill(tpl,vals,p,day){
+  let i=0; const toks=tokens(tpl);
+  let out=tpl;
+  toks.forEach((t,idx)=>{
+    let rep;
+    if(t.k==="e") rep = p.sexe==="F"?"e":"";
+    else if(t.k==="J"){const dk=toks.findIndex(x=>x.k==="d"&&x.a===t.a); const d=vals[fieldKey(toks[dk],dk)]; rep=d?String(dayDiff(d,day)):"…";}
+    else {let v=vals[fieldKey(t,idx)]; if(!v&&t.k==="c") v=t.a.split("|")[0]; rep = t.k==="d"? fr(v) : (v||"…");}
+    out=out.replace(t.all,rep);
+  });
+  return out;
+}
+function header(p,day){
+  const lines=[];
+  (p.ops||[]).forEach(o=>{
+    const j=o.date?dayDiff(o.date,day):"…";
+    const cote=o.cote?{"D":" à droite","G":" à gauche","B":" bilatérale"}[o.cote]:"";
+    lines.push(`J${j} ${o.motif?"d'hospitalisation pour "+o.label:"de "+lc(o.label)}${cote}`);
+  });
+  return lines.reverse().join("\n");
+}
+function lc(s){return s && !/^[A-Z]{2}/.test(s)? s[0].toLowerCase()+s.slice(1):s}
+function motText(p,day,withId){
+  const m=getMot(p,day,false); if(!m) return "";
+  const parts=[];
+  if(withId) parts.push(`${p.chambre?"Ch. "+p.chambre+" – ":""}${p.ini||""}`.trim());
+  const h=header(p,day); if(h) parts.push(h);
+  SECTIONS.forEach(s=>{
+    if(s.septic && !p.septique) return;
+    const lines=[];
+    s.items.forEach(it=>{const v=m.sel[it.id]; if(v!==undefined) lines.push(fill(it.v[v],(m.f[it.id]||{}),p,day));});
+    const sf=(m.sf[s.id]||"").trim(); if(sf) lines.push(sf);
+    if(lines.length) parts.push(fill(s.title,m.f["_h"+s.id]||{},p,day)+"\n"+lines.join("\n"));
+  });
+  if((m.free||"").trim()) parts.push(m.free.trim());
+  return parts.join("\n\n");
+}
+
+/* ================= UI helpers ================= */
+const $=s=>document.querySelector(s);
+const app=$("#app"), bar=$("#bar");
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),1600)}
+async function copy(t){
+  try{await navigator.clipboard.writeText(t)}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();document.execCommand("copy");a.remove()}
+  toast("Copié");
+}
+function go(v){view=v;render();window.scrollTo(0,0)}
+function active(){return DB.patients.filter(p=>!p.sortie||p.sortie>DAY)}
+function setHeader(title,backTo){$("#title").textContent=title;const b=$("#back");b.hidden=!backTo;b.onclick=backTo?()=>go(backTo):null}
+
+function render(){
+  if(view.name==="list") return renderList();
+  if(view.name==="patient") return renderPatient(DB.patients.find(p=>p.id===view.id));
+  if(view.name==="edit") return renderEdit(view.id?DB.patients.find(p=>p.id===view.id):null);
+  if(view.name==="missions") return renderMissions();
+  if(view.name==="more") return renderMore();
+}
+
+/* ---------- Liste ---------- */
+function renderList(){
+  setHeader("Visite du "+frFull(DAY));
+  $("#hdr").innerHTML=`<button id="bmore">⋯</button>`; $("#bmore").onclick=()=>go({name:"more"});
+  const ps=active().sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
+  const nMis=ps.reduce((n,p)=>n+(p.missions||[]).filter(m=>!m.done).length,0);
+  let h=`<div class="row" style="margin-bottom:10px"><button class="btn" id="bmis" style="flex:1">Missions${nMis?` <span class="badge b-mis">${nMis}</span>`:""}</button><button class="btn" id="badd" style="flex:1">+ Patient</button></div>`;
+  if(!ps.length) h+=`<div class="empty">Aucun patient.<br>Ajoutez-les avec « + Patient ».</div>`;
+  ps.forEach(p=>{
+    const done=p.mots&&p.mots[DAY];
+    const o=(p.ops||[])[p.ops.length-1];
+    const mis=(p.missions||[]).filter(m=>!m.done).length;
+    h+=`<div class="card pt" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div><b>${esc(p.ini||"")}</b>
+      ${done?'<span class="badge b-ok">mot fait</span>':'<span class="badge b-todo">à faire</span>'}
+      ${p.septique?'<span class="badge b-sep">septique</span>':""}${mis?`<span class="badge b-mis">${mis} mission${mis>1?"s":""}</span>`:""}</div>
+      <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:"Intervention à renseigner"}</div></div><div>›</div></div>`;
+  });
+  app.innerHTML=h;
+  app.querySelectorAll(".pt").forEach(e=>e.onclick=()=>go({name:"patient",id:e.dataset.id}));
+  $("#bmis").onclick=()=>go({name:"missions"}); $("#badd").onclick=()=>go({name:"edit"});
+  const nDone=ps.filter(p=>p.mots&&p.mots[DAY]).length;
+  bar.innerHTML=`<button class="btn pri" id="ball">Tout copier (${nDone})</button><button class="btn" id="bexp">Exporter</button>`;
+  $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot fait aujourd'hui"); copy(t)};
+  $("#bexp").onclick=exportDay;
+}
+function allText(){return active().filter(p=>p.mots&&p.mots[DAY]).sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true})).map(p=>motText(p,DAY,true)).join("\n\n----------\n\n")}
+async function exportDay(){
+  const t=allText(); if(!t) return toast("Aucun mot fait aujourd'hui");
+  const name=DAY+".txt"; const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n";
+  const file=new File([body],name,{type:"text/plain"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:name});return}catch(e){if(e.name==="AbortError")return}}
+  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=name;a.click();
+}
+
+/* ---------- Patient : mot du jour ---------- */
+function renderPatient(p){
+  if(!p) return go({name:"list"});
+  setHeader(`${p.chambre?"Ch. "+p.chambre+" · ":""}${p.ini||""}`,{name:"list"});
+  $("#hdr").innerHTML=`<button id="bed">Fiche</button>`; $("#bed").onclick=()=>go({name:"edit",id:p.id});
+  const m=getMot(p,DAY,true);
+  let h="";
+  if(m.copiedFrom) h+=`<div class="mute" style="margin:0 2px 8px">Repris du mot du ${fr(m.copiedFrom)} : modifiez ce qui a changé.</div>`;
+  h+=`<div class="card"><div class="switch"><input type="checkbox" id="sep" ${p.septique?"checked":""}><label for="sep">Patient septique</label></div></div>`;
+  SECTIONS.forEach(s=>{
+    if(s.septic&&!p.septique) return;
+    h+=`<div class="card${s.septic?" sep-card":""}"><h2>${esc(s.title.replace(/\s*\(.*|\s*:$/g,""))}</h2>`;
+    const ht=tokens(s.title).filter(t=>t.k!=="e");
+    if(ht.length) h+=`<div class="fields">${fieldsHTML(s.title,"_h"+s.id,m.f["_h"+s.id]||{})}</div>`;
+    s.items.forEach(it=>{
+      const sel=m.sel[it.id];
+      h+=`<div class="item"><div class="chips">`;
+      it.v.forEach((v,i)=>h+=`<button class="chip${sel===i?" on":""}" data-it="${it.id}" data-v="${i}">${esc(label(v,p))}</button>`);
+      h+=`</div>`;
+      if(sel!==undefined) {const fh=fieldsHTML(it.v[sel],it.id,m.f[it.id]||{}); if(fh) h+=`<div class="fields">${fh}</div>`;}
+      h+=`</div>`;
+    });
+    h+=`<div class="free"><textarea rows="1" data-sf="${s.id}" placeholder="Autre (texte libre)…">${esc(m.sf[s.id]||"")}</textarea></div></div>`;
+  });
+  h+=`<div class="card"><h2>Infos supplémentaires</h2><textarea id="free" placeholder="Tout ce qui n'est pas dans les choix…">${esc(m.free||"")}</textarea></div>`;
+  h+=`<div class="card"><h2>Missions</h2><div id="mlist"></div><div class="chips" style="margin-top:6px">${QUICK.map(q=>`<button class="chip sm" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div><div class="row" style="margin-top:6px"><input id="newmis" placeholder="Nouvelle mission…" style="flex:1"><button class="btn sm" id="addmis">Ajouter</button></div></div>`;
+  h+=`<div class="card"><h2>Aperçu du mot</h2><pre class="mot" id="prev"></pre></div>`;
+  app.innerHTML=h;
+  const refresh=()=>{$("#prev").textContent=motText(p,DAY,false)};
+  refresh(); renderMis(p);
+  $("#sep").onchange=e=>{p.septique=e.target.checked;save();renderPatient(p)};
+  app.querySelectorAll(".chip[data-it]").forEach(b=>b.onclick=()=>{
+    const id=b.dataset.it,v=+b.dataset.v;
+    if(m.sel[id]===v){delete m.sel[id]} else {m.sel[id]=v; const ms=ITEM[id].mission; if(ms&&ms[v]) addMission(p,ms[v],id);}
+    save(); const y=window.scrollY; renderPatient(p); window.scrollTo(0,y);
+  });
+  bindFields(m,()=>{save();refresh()});
+  app.querySelectorAll("[data-sf]").forEach(t=>t.oninput=()=>{m.sf[t.dataset.sf]=t.value;save();refresh()});
+  $("#free").oninput=e=>{m.free=e.target.value;save();refresh()};
+  app.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{const v=$("#newmis");v.value=b.dataset.q+" ";v.focus()});
+  $("#addmis").onclick=()=>{const v=$("#newmis").value.trim(); if(v){addMission(p,v);$("#newmis").value="";renderMis(p)}};
+  bar.innerHTML=`<button class="btn" id="bprev">‹ Précédent</button><button class="btn pri" id="bcp">Copier le mot</button><button class="btn" id="bnext">Suivant ›</button>`;
+  $("#bcp").onclick=()=>copy(motText(p,DAY,false));
+  const ps=active().sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
+  const i=ps.findIndex(x=>x.id===p.id);
+  $("#bprev").disabled=i<=0; $("#bnext").disabled=i>=ps.length-1;
+  $("#bprev").onclick=()=>go({name:"patient",id:ps[i-1].id}); $("#bnext").onclick=()=>go({name:"patient",id:ps[i+1].id});
+}
+function label(v,p){return v.replace(/\{e\}/g,p.sexe==="F"?"e":"").replace(/\{J:[^}]*\}/g,"N").replace(/\{c:([^}]*)\}/g,(a,b)=>b.split("|").join("/")).replace(/\{\w:([^}=]*)(=[^}]*)?\}/g,"…")}
+function fieldsHTML(tpl,owner,vals){
+  return tokens(tpl).map((t,i)=>{
+    const k=fieldKey(t,i); let v=vals[k]??""; if(!v&&t.k==="c") v=t.a.split("|")[0];
+    const da=`data-o="${owner}" data-k="${esc(k)}"`;
+    if(t.k==="d") return `<label>${esc(t.a)}<input type="date" ${da} value="${esc(v)}"></label>`;
+    if(t.k==="n") return `<label>${esc(t.a)}<input inputmode="decimal" size="6" ${da} value="${esc(v)}"></label>`;
+    if(t.k==="t") return `<label style="flex:1;min-width:60%">${esc(t.a)}<input ${da} value="${esc(v)}"></label>`;
+    if(t.k==="s"){const[n,o]=t.a.split("="),lid="dl"+owner+i;return `<label>${esc(n)}<input list="${lid}" ${da} value="${esc(v)}"><datalist id="${lid}">${o.split("|").map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label>`}
+    if(t.k==="c") return `<div class="chips">${t.a.split("|").map(x=>`<button class="chip sm${v===x?" on":""}" ${da} data-c="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+    return "";
+  }).join("");
+}
+function bindFields(m,after){
+  app.querySelectorAll("[data-o]").forEach(e=>{
+    const set=val=>{const o=e.dataset.o;(m.f[o]=m.f[o]||{})[e.dataset.k]=val;after()};
+    if(e.dataset.c!==undefined) e.onclick=()=>{set(e.dataset.c);e.parentNode.querySelectorAll(".chip").forEach(c=>c.classList.toggle("on",c===e))};
+    else e.oninput=()=>set(e.value);
+  });
+}
+
+/* ---------- Missions ---------- */
+function addMission(p,text,src){p.missions=p.missions||[]; if(src&&p.missions.some(x=>x.src===src&&!x.done&&x.text===text))return; p.missions.push({id:uid(),text,src,date:DAY,done:false}); save(); toast("Mission ajoutée : "+text)}
+function renderMis(p){
+  const el=$("#mlist"); const ms=(p.missions||[]).filter(x=>!x.done||x.doneOn===DAY);
+  el.innerHTML=ms.length?ms.map(x=>`<label class="mis${x.done?" done":""}"><input type="checkbox" data-m="${x.id}" ${x.done?"checked":""}><span>${esc(x.text)} <span class="mute">(${fr(x.date)})</span></span></label>`).join(""):`<div class="mute">Aucune mission en cours.</div>`;
+  el.querySelectorAll("[data-m]").forEach(c=>c.onchange=()=>{const x=p.missions.find(y=>y.id===c.dataset.m);x.done=c.checked;x.doneOn=c.checked?DAY:null;save();renderMis(p)});
+}
+function renderMissions(){
+  setHeader("Missions de l'après-midi",{name:"list"}); $("#hdr").innerHTML="";
+  const ps=active().filter(p=>(p.missions||[]).some(x=>!x.done||x.doneOn===DAY)).sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
+  app.innerHTML=ps.length?ps.map(p=>`<div class="card"><b>${esc(p.chambre?"Ch. "+p.chambre+" · ":"")}${esc(p.ini)}</b><div id="m_${p.id}"></div></div>`).join(""):`<div class="empty">Aucune mission en cours.</div>`;
+  ps.forEach(p=>{const el=document.getElementById("m_"+p.id); el.id="mlist"; renderMis(p); el.id="m_"+p.id;});
+  const t=ps.map(p=>`${p.chambre?"Ch. "+p.chambre+" – ":""}${p.ini}\n`+p.missions.filter(x=>!x.done).map(x=>"- "+x.text).join("\n")).join("\n\n");
+  bar.innerHTML=`<button class="btn pri" id="bcm">Copier la liste</button>`; $("#bcm").onclick=()=>t?copy(t):toast("Rien à copier");
+}
+
+/* ---------- Fiche patient ---------- */
+function renderEdit(p){
+  const isNew=!p; p=p?JSON.parse(JSON.stringify(p)):{id:uid(),chambre:"",ini:"",sexe:"",ops:[],missions:[],mots:{},septique:false};
+  setHeader(isNew?"Nouveau patient":"Fiche patient",isNew?{name:"list"}:{name:"patient",id:p.id}); $("#hdr").innerHTML="";
+  const draw=()=>{
+    let h=`<div class="card"><div class="row"><label style="flex:1">Chambre<br><input id="ch" value="${esc(p.chambre)}" inputmode="numeric" style="width:100%"></label><label style="flex:1">Initiales<br><input id="ini" value="${esc(p.ini)}" style="width:100%" autocapitalize="characters"></label></div>
+      <div class="row" style="margin-top:8px"><span class="mute">Sexe</span>${["M","F"].map(s=>`<button class="chip sm${p.sexe===s?" on":""}" data-sx="${s}">${s==="M"?"Homme":"Femme"}</button>`).join("")}</div></div>`;
+    h+=`<div class="card"><h2>Interventions</h2>`;
+    p.ops.forEach((o,i)=>{h+=`<div class="item"><div><b>${o.motif?"Hospitalisation : ":""}${esc(o.label)}</b>${o.cote?" ("+{D:"droit",G:"gauche",B:"bilatéral"}[o.cote]+")":""}</div><div class="mute">${o.motif?"Entrée":"Opéré"} le ${o.date?frFull(o.date):"…"} · J${o.date?dayDiff(o.date,DAY):"…"}</div><button class="btn sm danger" data-del="${i}">Retirer</button></div>`});
+    h+=`<div id="opform"></div><div class="row" style="margin-top:8px"><button class="btn sm" id="addop">+ Intervention</button><button class="btn sm" id="addhosp">+ Patient non opéré</button></div></div>`;
+    if(!isNew) h+=`<div class="card"><h2>Sortie</h2><div class="row"><input type="date" id="sortie" value="${esc(p.sortie||"")}"><button class="btn sm" id="sortieAuj">Sort aujourd'hui</button></div><div class="mute" style="margin-top:4px">Le patient disparaît de la liste après sa date de sortie mais reste dans le récap de la semaine.</div></div>
+      <div class="card"><button class="btn danger" id="delp">Supprimer ce patient</button></div>`;
+    app.innerHTML=h;
+    $("#ch").oninput=e=>p.chambre=e.target.value.trim(); $("#ini").oninput=e=>p.ini=e.target.value.trim().toUpperCase();
+    app.querySelectorAll("[data-sx]").forEach(b=>b.onclick=()=>{p.sexe=b.dataset.sx;draw()});
+    app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{p.ops.splice(+b.dataset.del,1);draw()});
+    $("#addop").onclick=()=>opForm(false); $("#addhosp").onclick=()=>opForm(true);
+    if(!isNew){
+      $("#sortie").onchange=e=>p.sortie=e.target.value||null; $("#sortieAuj").onclick=()=>{p.sortie=iso(new Date(Date.now()+864e5));commit();go({name:"list"});toast("Sortie enregistrée")};
+      $("#delp").onclick=()=>{if(confirm("Supprimer définitivement ce patient et ses mots ?")){DB.patients=DB.patients.filter(x=>x.id!==p.id);save();go({name:"list"})}};
+    }
+    if(isNew&&!p.ops.length) opForm(false);
+  };
+  const opForm=(hosp)=>{
+    const f=$("#opform"); let cat="Urgences",sub="Membre inférieur",o={label:"",date:DAY,cote:""};
+    const d2=()=>{
+      let h=`<div class="card" style="background:#f9fbfd;margin-top:8px">`;
+      if(hosp) h+=`<label>Motif d'hospitalisation<br><input id="olab" style="width:100%" value="${esc(o.label)}"></label>`;
+      else{
+        h+=`<div class="tabs">${Object.keys(INTERV).map(c=>`<button class="chip sm${c===cat?" on":""}" data-cat="${c}">${c==="Froid"?"Froid (programmé)":c}</button>`).join("")}</div>
+          <div class="tabs">${Object.keys(INTERV[cat]).map(c=>`<button class="chip sm${c===sub?" on":""}" data-sub="${c}">${c.replace("Membre ","Mb ").replace("inférieur","inf").replace("supérieur","sup")}</button>`).join("")}</div>
+          <div class="list">${[...INTERV[cat][sub],...(DB.custom||[]).filter(c=>c.cat===cat&&c.sub===sub).map(c=>c.label)].map(l=>`<button class="chip opt${o.label===l?" on":""}" data-l="${esc(l)}">${esc(l)}</button>`).join("")}</div>
+          <label class="mute">Intitulé (modifiable)<br><input id="olab" style="width:100%" value="${esc(o.label)}" placeholder="Choisir ci-dessus ou écrire"></label>
+          <div class="row" style="margin-top:6px"><span class="mute">Côté</span>${[["","—"],["D","Droit"],["G","Gauche"],["B","Bilatéral"]].map(([k,t])=>`<button class="chip sm${o.cote===k?" on":""}" data-co="${k}">${t}</button>`).join("")}</div>`;
+      }
+      h+=`<label class="mute">${hosp?"Date d'entrée":"Date d'opération"}<br><input type="date" id="odate" value="${o.date}"></label>
+        <div class="row" style="margin-top:8px"><button class="btn pri sm" id="okop">Valider</button><button class="btn sm" id="xop">Annuler</button></div></div>`;
+      f.innerHTML=h;
+      f.querySelectorAll("[data-cat]").forEach(b=>b.onclick=()=>{cat=b.dataset.cat;d2()});
+      f.querySelectorAll("[data-sub]").forEach(b=>b.onclick=()=>{sub=b.dataset.sub;d2()});
+      f.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{o.label=b.dataset.l;d2()});
+      f.querySelectorAll("[data-co]").forEach(b=>b.onclick=()=>{o.cote=b.dataset.co;d2()});
+      $("#olab").oninput=e=>o.label=e.target.value; $("#odate").onchange=e=>o.date=e.target.value;
+      $("#xop").onclick=()=>f.innerHTML="";
+      $("#okop").onclick=()=>{
+        o.label=o.label.trim(); if(!o.label) return toast("Intitulé manquant");
+        if(hosp) o.motif=true;
+        else if(!Object.values(INTERV).some(c=>Object.values(c).some(l=>l.includes(o.label)))&&!(DB.custom||[]).some(c=>c.label===o.label)){(DB.custom=DB.custom||[]).push({cat,sub,label:o.label})}
+        p.ops.push(o); p.ops.sort((a,b)=>(a.date||"").localeCompare(b.date||"")); draw();
+      };
+    };
+    d2();
+  };
+  const commit=()=>{const i=DB.patients.findIndex(x=>x.id===p.id); if(i<0)DB.patients.push(p); else DB.patients[i]=p; save()};
+  draw();
+  bar.innerHTML=`<button class="btn pri" id="bsave">Enregistrer</button>`;
+  $("#bsave").onclick=()=>{if(!p.chambre&&!p.ini) return toast("Chambre ou initiales requises"); commit(); go({name:"patient",id:p.id})};
+}
+
+/* ---------- Plus ---------- */
+function renderMore(){
+  setHeader("Réglages",{name:"list"}); $("#hdr").innerHTML="";
+  app.innerHTML=`<div class="card"><h2>Jour de la visite</h2><input type="date" id="day" value="${DAY}"><div class="mute" style="margin-top:4px">Pour corriger le mot d'un autre jour.</div></div>
+  <div class="card"><h2>Sauvegarde</h2><div class="mute">Les données restent uniquement sur ce téléphone. Gardez une sauvegarde de temps en temps.</div>
+  <div class="row" style="margin-top:8px"><button class="btn sm" id="bk">Exporter la sauvegarde</button><label class="btn sm">Restaurer<input type="file" id="rs" accept=".json" hidden></label></div></div>
+  <div class="card"><h2>Interventions ajoutées</h2>${(DB.custom||[]).length?DB.custom.map((c,i)=>`<div class="row item"><span style="flex:1">${esc(c.label)} <span class="mute">(${c.cat}, ${c.sub})</span></span><button class="btn sm danger" data-rc="${i}">×</button></div>`).join(""):'<div class="mute">Aucune.</div>'}</div>`;
+  $("#day").onchange=e=>{if(e.target.value){DAY=e.target.value;toast("Visite du "+frFull(DAY))}};
+  $("#bk").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(DB)],{type:"application/json"}));a.download="sauvegarde-mots-"+today()+".json";a.click()};
+  $("#rs").onchange=e=>{const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.patients)throw 0;if(confirm("Remplacer les données actuelles par cette sauvegarde ?")){DB=d;save();go({name:"list"})}}catch(x){toast("Fichier invalide")}};r.readAsText(e.target.files[0])};
+  app.querySelectorAll("[data-rc]").forEach(b=>b.onclick=()=>{DB.custom.splice(+b.dataset.rc,1);save();renderMore()});
+  bar.innerHTML="";
+}
+
+window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
+if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js");
+render();
+</script>
+</body>
+</html>
