@@ -757,7 +757,7 @@ function inviteLink(){const t=team();return location.origin+location.pathname+"#
 async function teamUpload(name,build){
   const t=team(); if(!navigator.onLine) return toast("Pas de réseau : réessayez plus tard");
   try{toast("Envoi vers Drive…");const html=typeof build==="function"?await build():build;
-    const post=u=>fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({cle:t.cle,nom:name,html})}).then(r=>r.json());
+    const post=u=>fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({cle:t.cle,nom:name,html,jour:DAY})}).then(r=>r.json());
     let j; try{j=await post(t.url)}catch(e){if(!t.alt)throw e; j=await post(t.alt); if(j.ok){setTeam({url:t.alt,cle:t.cle})}} if(!j.ok) throw new Error(j.erreur||"refusé"); toast(`Envoyé : Semaine de salle / ${name}`);
   }catch(e){console.error(e);toast("Échec de l'envoi : "+e.message)}
 }
@@ -852,7 +852,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v15";
+const VERSION="2026-12-14 v16";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
