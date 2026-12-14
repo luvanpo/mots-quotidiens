@@ -168,6 +168,7 @@ const KEY="motsq_v1";
 const GOOGLE_CLIENT_ID="282815335995-b9tosn646eagik0g9ndk3lbufgaf7d6b.apps.googleusercontent.com";
 let DB = load();
 if(!DB.gClientId) DB.gClientId=GOOGLE_CLIENT_ID;
+setTimeout(()=>initGoogle&&initGoogle(),1500);
 function load(){try{return JSON.parse(localStorage.getItem(KEY))||{patients:[],custom:[]}}catch(e){return {patients:[],custom:[]}}}
 function save(){localStorage.setItem(KEY,JSON.stringify(DB))}
 const uid=()=>Math.random().toString(36).slice(2,10);
@@ -194,6 +195,7 @@ let view = {name:"list"};
 /* ================= Mot ================= */
 function getMot(p, day, create){
   p.mots=p.mots||{};
+  Object.values(p.mots).forEach(m=>{m.sel=m.sel||{};m.f=m.f||{};m.sf=m.sf||{};Object.keys(m.sel).forEach(id=>{if(!ITEM[id]||ITEM[id].v[m.sel[id]]===undefined)delete m.sel[id]})}); // anciennes versions
   if(p.mots[day]||!create) return p.mots[day];
   const prev=Object.keys(p.mots).filter(d=>d<day).sort().pop();
   let m = prev? JSON.parse(JSON.stringify(p.mots[prev])) : {sel:{},f:{},sf:{},free:""};
@@ -246,7 +248,7 @@ function motText(p,day,withId){
   SECTIONS.forEach(s=>{
     if(s.septic && !p.septique) return;
     const lines=[];
-    s.items.forEach(it=>{const v=m.sel[it.id]; if(v!==undefined) lines.push(fill(it.v[v],(m.f[it.id]||{}),p,day));});
+    s.items.forEach(it=>{const v=m.sel[it.id]; if(v!==undefined&&it.v[v]!==undefined) lines.push(fill(it.v[v],(m.f[it.id]||{}),p,day));});
     const sf=(m.sf[s.id]||"").trim(); if(sf) lines.push(sf);
     if(lines.length) parts.push(fill(s.title,m.f["_h"+s.id]||{},p,day)+"\n"+lines.join("\n"));
   });
@@ -622,6 +624,7 @@ function renderScan(){
 function weekStart(d){const x=new Date(d+"T12:00:00");const k=(x.getDay()+6)%7;x.setDate(x.getDate()-k);return iso(x)}
 let REC={from:null,to:null};
 function renderExport(){
+  initGoogle();
   setHeader("Export"); $("#hdr").innerHTML="";
   if(!REC.from){REC.to=DAY;REC.from=iso(new Date(new Date(DAY+"T12:00:00").getTime()-6*864e5))}
   const nDone=DB.patients.filter(p=>p.mots&&p.mots[DAY]).length;
@@ -634,8 +637,8 @@ function renderExport(){
     <div class="row"><label class="mute">Du<br><input type="date" id="rfrom" value="${REC.from}"></label><label class="mute">au<br><input type="date" id="rto" value="${REC.to}"></label></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="rcopy" style="flex:1">Copier le récap</button><button class="btn" id="rfile" style="flex:1">Exporter vers Drive</button></div>
     <h3>Aperçu</h3><pre class="mot" id="rprev"></pre></div>`;
-  const upd=()=>$("#rprev").textContent=recapText(REC.from,REC.to)||"Aucun patient sur cette période.";
-  upd();
+  const upd=()=>{try{$("#rprev").textContent=recapText(REC.from,REC.to)||"Aucun patient sur cette période."}catch(e){console.error(e);$("#rprev").textContent="Erreur dans le récap : "+e.message}};
+  setTimeout(upd,0);
   $("#xday").onchange=e=>{if(e.target.value){DAY=e.target.value;renderExport()}};
   $("#xcopy").onclick=()=>{const t=allText();t?copy(t):toast("Aucun mot ce jour")};
   $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; direct?driveUpload(DAY,body):shareFile(DAY+".txt",body)};
@@ -649,7 +652,8 @@ function recapText(from,to){
     .sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
   if(!ps.length) return "";
   const out=[`RÉCAP DE LA SEMAINE DU ${frFull(from)} AU ${frFull(to)}\n${ps.length} patient${ps.length>1?"s":""}`];
-  ps.forEach(p=>{
+  ps.forEach(p=>{ try{
+    p.ops=p.ops||[]; p.missions=p.missions||[];
     const L=[`${plabel(p)}${p.septique?" – SEPTIQUE":""}`];
     (p.ops||[]).forEach(o=>L.push(`${o.motif?"Hospitalisé pour ":""}${o.label}${o.cote?" ("+{D:"droit",G:"gauche",B:"bilatéral"}[o.cote]+")":""} le ${o.date?frFull(o.date):"…"}`));
     if(p.sortie&&p.sortie<=iso(new Date(new Date(to+"T12:00:00").getTime()+864e5))){const d=iso(new Date(new Date(p.sortie+"T12:00:00").getTime()-864e5));L.push(`Sorti${p.sexe==="F"?"e":""} le ${frFull(d)}`)}
@@ -664,7 +668,7 @@ function recapText(from,to){
     if(ms.length){L.push("Missions :");ms.forEach(m=>L.push(`  ${m.done?"[fait]":"[EN ATTENTE]"} ${m.text} (${fr(m.date)})`))}
     const last=inW[inW.length-1]; if(last){L.push(`Dernier mot (${fr(last)}) :`);motText(p,last,false).split("\n").filter(Boolean).forEach(x=>L.push("  "+x))}
     out.push(L.join("\n"));
-  });
+  }catch(e){console.error(e);out.push(plabel(p)+" (erreur de lecture)")} });
   return out.join("\n\n==========\n\n");
 }
 
@@ -673,11 +677,19 @@ function recapText(from,to){
 const FOLDER="semaine de salle";
 let gToken=null,gExp=0;
 function loadGis(){return new Promise((ok,ko)=>{if(window.google&&google.accounts&&google.accounts.oauth2)return ok();const s=document.createElement("script");s.src="https://accounts.google.com/gsi/client";s.onload=ok;s.onerror=()=>ko(new Error("Pas de connexion internet"));document.head.appendChild(s)})}
-async function gAuth(){
-  if(gToken&&Date.now()<gExp-60000) return gToken;
-  await loadGis();
-  return new Promise((ok,ko)=>{const c=google.accounts.oauth2.initTokenClient({client_id:DB.gClientId,scope:"https://www.googleapis.com/auth/drive.file",prompt:"",
-    callback:r=>{if(r.error)return ko(new Error(r.error));gToken=r.access_token;gExp=Date.now()+r.expires_in*1000;ok(gToken)},error_callback:e=>ko(new Error(e.type||"Connexion refusée"))});c.requestAccessToken()});
+let tokenClient=null, pendingAuth=null;
+function initGoogle(){ // chargé à l'avance : sur téléphone, la fenêtre Google doit s'ouvrir directement au toucher du bouton
+  if(!DB.gClientId||!navigator.onLine) return Promise.resolve();
+  return loadGis().then(()=>{ if(tokenClient) return;
+    tokenClient=google.accounts.oauth2.initTokenClient({client_id:DB.gClientId,scope:"https://www.googleapis.com/auth/drive.file",
+      callback:r=>{const pa=pendingAuth;pendingAuth=null;if(r.error){pa&&pa.ko(new Error(r.error));return}gToken=r.access_token;gExp=Date.now()+r.expires_in*1000;pa&&pa.ok(gToken)},
+      error_callback:e=>{const pa=pendingAuth;pendingAuth=null;pa&&pa.ko(new Error(e.type==="popup_closed"?"connexion annulée":e.type==="popup_failed_to_open"?"fenêtre Google bloquée":(e.type||"connexion refusée")))}});
+  }).catch(()=>{});
+}
+function gAuth(){ // appelée de façon synchrone dans le clic
+  if(gToken&&Date.now()<gExp-60000) return Promise.resolve(gToken);
+  if(!tokenClient){initGoogle();return Promise.reject(new Error("Google pas encore chargé, réessayez dans 2 secondes"))}
+  return new Promise((ok,ko)=>{pendingAuth={ok,ko};tokenClient.requestAccessToken({prompt:""})});
 }
 async function gApi(url,opt={}){const t=await gAuth();const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:"Bearer "+t}});if(!r.ok)throw new Error("Drive "+r.status);return r.json()}
 const qs=x=>x.replace(/\\/g,"\\\\").replace(/'/g,"\\'");
@@ -691,6 +703,7 @@ async function driveFolder(){
 async function driveUpload(name,text){
   if(!navigator.onLine) return toast("Pas de réseau : réessayez plus tard");
   try{
+    await gAuth();
     toast("Envoi vers Drive…");
     const folder=await driveFolder();
     const ex=await gApi("https://www.googleapis.com/drive/v3/files?fields=files(id)&q="+encodeURIComponent(`name='${qs(name)}' and '${folder}' in parents and trashed=false`));
@@ -746,7 +759,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v10";
+const VERSION="2026-12-14 v11";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
