@@ -747,15 +747,18 @@ async function driveUpload(name,build){
 
 /* ---------- Drive de l'équipe (script Google de Lucien, sans connexion) ---------- */
 const TEAM_KEY="motsq_team";
-function team(){try{return JSON.parse(localStorage.getItem(TEAM_KEY))}catch(e){return null}}
+// Script de Lucien intégré par défaut (identifiant relu sur une capture : I majuscule ou l minuscule, on essaie les deux)
+const DEFAULT_TEAM={url:"https://script.google.com/macros/s/AKfycbxv9-gr1GRj0Z7Rp0sXIn6WzRWqWmbSQzrMWYmOmJXzBsKWjN9nAdZdASz9abWkccxP/exec",
+  alt:"https://script.google.com/macros/s/AKfycbxv9-gr1GRj0Z7Rp0sXln6WzRWqWmbSQzrMWYmOmJXzBsKWjN9nAdZdASz9abWkccxP/exec",cle:"0j3znWd4BEXl24L43SWHVRg6"};
+function team(){try{return JSON.parse(localStorage.getItem(TEAM_KEY))||DEFAULT_TEAM}catch(e){return DEFAULT_TEAM}}
 function setTeam(t){if(t&&t.url)localStorage.setItem(TEAM_KEY,JSON.stringify({url:t.url.trim(),cle:(t.cle||"").trim()}));else localStorage.removeItem(TEAM_KEY)}
 function inviteLink(){const t=team();return location.origin+location.pathname+"#equipe="+btoa(unescape(encodeURIComponent(JSON.stringify(t))))}
 (function readInvite(){const m=location.hash.match(/#equipe=(.+)/);if(!m)return;try{setTeam(JSON.parse(decodeURIComponent(escape(atob(m[1])))));history.replaceState(null,"",location.pathname);setTimeout(()=>toast("Drive de l'équipe configuré"),800)}catch(e){}})();
 async function teamUpload(name,build){
   const t=team(); if(!navigator.onLine) return toast("Pas de réseau : réessayez plus tard");
   try{toast("Envoi vers Drive…");const html=typeof build==="function"?await build():build;
-    const r=await fetch(t.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({cle:t.cle,nom:name,html})});
-    const j=await r.json(); if(!j.ok) throw new Error(j.erreur||"refusé"); toast(`Envoyé : Semaine de salle / ${name}`);
+    const post=u=>fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({cle:t.cle,nom:name,html})}).then(r=>r.json());
+    let j; try{j=await post(t.url)}catch(e){if(!t.alt)throw e; j=await post(t.alt); if(j.ok){setTeam({url:t.alt,cle:t.cle})}} if(!j.ok) throw new Error(j.erreur||"refusé"); toast(`Envoyé : Semaine de salle / ${name}`);
   }catch(e){console.error(e);toast("Échec de l'envoi : "+e.message)}
 }
 function sendDrive(name,build,fallbackName,fallbackText){
@@ -849,7 +852,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v14";
+const VERSION="2026-12-14 v15";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
