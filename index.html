@@ -165,7 +165,9 @@ const ITEM = {}; SECTIONS.forEach(s=>s.items.forEach(it=>ITEM[it.id]=it));
 
 /* ================= Données ================= */
 const KEY="motsq_v1";
+const GOOGLE_CLIENT_ID="282815335995-b9tosn646eagik0g9ndk3lbufgaf7d6b.apps.googleusercontent.com";
 let DB = load();
+if(!DB.gClientId) DB.gClientId=GOOGLE_CLIENT_ID;
 function load(){try{return JSON.parse(localStorage.getItem(KEY))||{patients:[],custom:[]}}catch(e){return {patients:[],custom:[]}}}
 function save(){localStorage.setItem(KEY,JSON.stringify(DB))}
 const uid=()=>Math.random().toString(36).slice(2,10);
@@ -317,11 +319,11 @@ function renderList(){
   app.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{FILTER=b.dataset.f;renderList()});
   if($("#search")) $("#search").oninput=e=>{SEARCH=e.target.value;const pos=e.target.selectionStart;renderList();const n=$("#search");n.focus();n.setSelectionRange(pos,pos)};
   $("#bscan").onclick=()=>go({name:"scan"}); if($("#bdemo")) $("#bdemo").onclick=loadDemo; $("#badd").onclick=()=>go({name:"edit"});
-  if(all.length){bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots finis (${cnt.done})</button>`;
-  $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot fini aujourd'hui"); copy(t)};}
+  if(all.length){const nM=all.filter(p=>p.mots&&p.mots[DAY]).length; bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots du jour (${nM})</button>`;
+  $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot commencé aujourd'hui"); copy(t)};}
   const tb=document.querySelector('#tabs [data-tab="missions"]'); tb.innerHTML=`<b>✅</b>Missions du jour${nMis?` (${nMis})`:""}`;
 }
-function allText(){return DB.patients.filter(p=>!p.sortie||p.sortie>=DAY).filter(p=>status(p,DAY)==="done").sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true})).map(p=>motText(p,DAY,true)).join("\n\n----------\n\n")}
+function allText(){return DB.patients.filter(p=>!p.sortie||p.sortie>=DAY).filter(p=>p.mots&&p.mots[DAY]).sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true})).map(p=>motText(p,DAY,true)).join("\n\n----------\n\n")}
 async function exportDay(){
   const t=allText(); if(!t) return toast("Aucun mot fait ce jour");
   shareFile(DAY+".txt",`Mots du ${frFull(DAY)}\n\n`+t+"\n");
@@ -405,7 +407,7 @@ function renderPatient(p){
   const stc=m.status||"todo";
   bar.innerHTML=`<button class="btn${stc==="partial"?" on-part":""}" id="bpart">À compléter</button><button class="btn pri${stc==="done"?" on-done":""}" id="bdone">Mot fini ✓</button>`;
   const ps=active().sort(byRoom); const i=ps.findIndex(x=>x.id===p.id);
-  const setSt=st=>{m.status=st;save();const nx=ps.slice(i+1).concat(ps.slice(0,i)).find(x=>status(x,DAY)!=="done");toast(st==="done"?"Mot fini":"À compléter");go(nx?{name:"patient",id:nx.id}:{name:"list"})};
+  const setSt=st=>{m.status=st;save();toast(st==="done"?"Mot fini":"À compléter");go({name:"list"})};
   $("#bpart").onclick=()=>setSt("partial"); $("#bdone").onclick=()=>setSt("done");
 }
 function label(v,p){return v.replace(/\{e\}/g,p.sexe==="F"?"e":"").replace(/\{J:[^}]*\}/g,"N").replace(/\{c:([^}]*)\}/g,(a,b)=>b.split("|").join("/")).replace(/ ?\{o:[^}]*\}/g,"").replace(/\{\w:([^}=]*)(=[^}]*)?\}/g,"…")}
@@ -622,10 +624,10 @@ let REC={from:null,to:null};
 function renderExport(){
   setHeader("Export"); $("#hdr").innerHTML="";
   if(!REC.from){REC.to=DAY;REC.from=iso(new Date(new Date(DAY+"T12:00:00").getTime()-6*864e5))}
-  const nDone=DB.patients.filter(p=>status(p,DAY)==="done").length;
+  const nDone=DB.patients.filter(p=>p.mots&&p.mots[DAY]).length;
   const direct=!!DB.gClientId;
   app.innerHTML=`<div class="card"><h2>Mots du jour</h2>
-    <div class="row"><input type="date" id="xday" value="${DAY}"><span class="mute">${nDone} mot${nDone>1?"s":""} fini${nDone>1?"s":""}</span></div>
+    <div class="row"><input type="date" id="xday" value="${DAY}"><span class="mute">${nDone} mot${nDone>1?"s":""}</span></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="xcopy" style="flex:1">Copier</button><button class="btn" id="xfile" style="flex:1">Exporter vers Drive</button></div>
     <div class="mute" style="margin-top:6px">${direct?`Envoie le document <b>${DAY}</b> dans le dossier Drive « semaine de salle » (remplacé s'il existe déjà).`:`Crée le fichier <b>${DAY}.txt</b> : dans le menu de partage, choisissez Drive. Pour un envoi direct, configurez Google Drive dans ⋯ → Réglages.`}</div></div>
   <div class="card"><h2>Récap de la semaine</h2>
@@ -636,7 +638,7 @@ function renderExport(){
   upd();
   $("#xday").onchange=e=>{if(e.target.value){DAY=e.target.value;renderExport()}};
   $("#xcopy").onclick=()=>{const t=allText();t?copy(t):toast("Aucun mot ce jour")};
-  $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot fini ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; direct?driveUpload(DAY,body):shareFile(DAY+".txt",body)};
+  $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; direct?driveUpload(DAY,body):shareFile(DAY+".txt",body)};
   $("#rfrom").onchange=e=>{REC.from=e.target.value;upd()}; $("#rto").onchange=e=>{REC.to=e.target.value;upd()};
   $("#rcopy").onclick=()=>copy(recapText(REC.from,REC.to));
   $("#rfile").onclick=()=>{const body=recapText(REC.from,REC.to)+"\n"; direct?driveUpload(`Récap semaine du ${fr(REC.from)} au ${fr(REC.to)}`,body):shareFile(`recap-semaine-${REC.from}-au-${REC.to}.txt`,body)};
@@ -744,7 +746,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v9";
+const VERSION="2026-12-14 v10";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
