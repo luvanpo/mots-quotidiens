@@ -594,8 +594,10 @@ function renderMore(){
   app.innerHTML=`<div class="card"><h2>Jour de la visite</h2><input type="date" id="day" value="${DAY}"><div class="mute" style="margin-top:4px">Pour corriger le mot d'un autre jour.</div></div>
   <div class="card"><h2>Sauvegarde</h2><div class="mute">Les données restent uniquement sur ce téléphone. Gardez une sauvegarde de temps en temps.</div>
   <div class="row" style="margin-top:8px"><button class="btn sm" id="bk">Exporter la sauvegarde</button><label class="btn sm">Restaurer<input type="file" id="rs" accept=".json" hidden></label></div></div>
+  <div class="card"><h2>Version</h2><div class="row"><span class="mute" style="flex:1">${VERSION}</span><button class="btn sm" id="bupd">Mettre à jour l'appli</button></div><div class="mute" style="margin-top:4px">Vos patients et vos mots sont conservés.</div></div>
   <div class="card"><h2>Patients fictifs (test)</h2><div class="row"><button class="btn sm" id="dmadd">Charger</button><button class="btn sm danger" id="dmdel">Effacer les patients fictifs</button></div></div>
   <div class="card"><h2>Interventions ajoutées</h2>${(DB.custom||[]).length?DB.custom.map((c,i)=>`<div class="row item"><span style="flex:1">${esc(c.label)} <span class="mute">(${c.cat}, ${c.sub})</span></span><button class="btn sm danger" data-rc="${i}">×</button></div>`).join(""):'<div class="mute">Aucune.</div>'}</div>`;
+  $("#bupd").onclick=forceUpdate;
   $("#dmadd").onclick=()=>{loadDemo();go({name:"list"})};
   $("#dmdel").onclick=()=>{DB.patients=DB.patients.filter(p=>!p.demo);save();toast("Patients fictifs effacés")};
   $("#day").onchange=e=>{if(e.target.value){DAY=e.target.value;toast("Visite du "+frFull(DAY))}};
@@ -606,7 +608,12 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-if("serviceWorker" in navigator && location.protocol==="https:") navigator.serviceWorker.register("sw.js");
+const VERSION="2026-12-14 v4";
+if("serviceWorker" in navigator && location.protocol==="https:"){
+  navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
+  let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
+}
+async function forceUpdate(){try{const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.unregister()));const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}catch(e){} location.replace(location.pathname+"?v="+Date.now())}
 render();
 </script>
 </body>
