@@ -130,8 +130,8 @@ const SECTIONS = [
     {id:"confusion", v:["Pas de confusion","Confusion"]}
   ]},
   {id:"inf", title:"Sur le plan infectieux :", septic:true, items:[
-    {id:"prel", v:["Prélèvements per-opératoires du {d:date} : en cours","Prélèvements per-opératoires du {d:date} : stériles","Prélèvements per-opératoires du {d:date} : positifs à {t:germe(s)}"]},
-    {id:"atb", v:["Antibiothérapie : J{J:début} de {t:molécule(s) + posologie}, débutée le {d:début}, durée prévue {n:semaines} semaines"]},
+    {id:"prel", v:["Prélèvements per-opératoires du {d:date} : en cours","Prélèvements per-opératoires du {d:date} : stériles","Prélèvements per-opératoires du {d:date} : positifs à {m:germe(s)=S. aureus (SAMS)|S. aureus résistant à la méticilline (SARM)|Staphylocoque à coagulase négative (S. epidermidis)|Streptocoque|Entérobactérie (E. coli, Klebsiella…)}"]},
+    {id:"atb", v:["Antibiothérapie : J{J:début} de {m:molécule(s)=céfazoline|vancomycine|pipéracilline-tazobactam|daptomycine|rifampicine}, débutée le {d:début}, durée prévue {n:semaines} semaines"]},
     {id:"avisinf", v:["Avis infectiologique du {d:date} : {t:conclusion}"]},
     {id:"evol", v:["Évolution clinique favorable","Évolution clinique stationnaire","Évolution clinique défavorable"]},
     {id:"voie", v:["PICC line posé le {d:date}","Midline posé le {d:date}","VVP posée le {d:date}"]}
@@ -211,6 +211,7 @@ function getMot(p, day, create){
 }
 function tokens(tpl){const r=[];tpl.replace(/\{(\w):?([^}]*)\}|\{e\}/g,(all,k,a,off)=>{r.push({all,k:k||"e",a,off});});return r;}
 function fieldKey(t,i){return t.k+i+":"+(t.k==="c"?"":t.a.split("=")[0])}
+function multiVal(vals,k){const a=(vals[k]||"").split("|").filter(Boolean);const x=(vals[k+"_x"]||"").trim();if(x)a.push(x);return a.join(" + ")}
 function fill(tpl,vals,p,day){
   let i=0; const toks=tokens(tpl);
   let out=tpl;
@@ -218,10 +219,12 @@ function fill(tpl,vals,p,day){
     let rep;
     if(t.k==="e") rep = p.sexe==="F"?"e":"";
     else if(t.k==="J"){const dk=toks.findIndex(x=>x.k==="d"&&x.a===t.a); const d=vals[fieldKey(toks[dk],dk)]; rep=d?String(dayDiff(d,day)):"…";}
+    else if(t.k==="m"){rep=multiVal(vals,fieldKey(t,idx))||"…"}
+    else if(t.k==="o"){rep=(vals[fieldKey(t,idx)]||"").trim()}
     else {let v=vals[fieldKey(t,idx)]; if(!v&&t.k==="c") v=t.a.split("|")[0]; rep = t.k==="d"? fr(v) : (v||"…");}
     out=out.replace(t.all,rep);
   });
-  return out;
+  return out.replace(/ +,/g,",").replace(/  +/g," ");
 }
 function header(p,day){
   const lines=[];
@@ -404,7 +407,7 @@ function renderPatient(p){
   const setSt=st=>{m.status=st;save();const nx=ps.slice(i+1).concat(ps.slice(0,i)).find(x=>status(x,DAY)!=="done");toast(st==="done"?"Mot fini":"À compléter");go(nx?{name:"patient",id:nx.id}:{name:"list"})};
   $("#bpart").onclick=()=>setSt("partial"); $("#bdone").onclick=()=>setSt("done");
 }
-function label(v,p){return v.replace(/\{e\}/g,p.sexe==="F"?"e":"").replace(/\{J:[^}]*\}/g,"N").replace(/\{c:([^}]*)\}/g,(a,b)=>b.split("|").join("/")).replace(/\{\w:([^}=]*)(=[^}]*)?\}/g,"…")}
+function label(v,p){return v.replace(/\{e\}/g,p.sexe==="F"?"e":"").replace(/\{J:[^}]*\}/g,"N").replace(/\{c:([^}]*)\}/g,(a,b)=>b.split("|").join("/")).replace(/ ?\{o:[^}]*\}/g,"").replace(/\{\w:([^}=]*)(=[^}]*)?\}/g,"…")}
 function fieldsHTML(tpl,owner,vals){
   return tokens(tpl).map((t,i)=>{
     const k=fieldKey(t,i); let v=vals[k]??""; if(!v&&t.k==="c") v=t.a.split("|")[0];
@@ -413,11 +416,14 @@ function fieldsHTML(tpl,owner,vals){
     if(t.k==="n") return `<label>${esc(t.a)}<input inputmode="decimal" size="6" ${da} value="${esc(v)}"></label>`;
     if(t.k==="t") return `<label style="flex:1;min-width:60%">${esc(t.a)}<input ${da} value="${esc(v)}"></label>`;
     if(t.k==="s"){const[n,o]=t.a.split("="),lid="dl"+owner+i;return `<label>${esc(n)}<input list="${lid}" ${da} value="${esc(v)}"><datalist id="${lid}">${o.split("|").map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label>`}
+    if(t.k==="o") return `<label style="flex:1;min-width:60%">${esc(t.a)} (facultatif)<input ${da} value="${esc(v)}"></label>`;
+    if(t.k==="m"){const on=(vals[k]||"").split("|");return `<div style="width:100%"><div class="mute" style="font-size:12px;margin-bottom:4px">${esc(t.a.split("=")[0])} (plusieurs choix possibles)</div><div class="chips">${t.a.split("=")[1].split("|").map(x=>`<button class="chip sm${on.includes(x)?" on":""}" data-mt="${owner}" data-k="${esc(k)}" data-x="${esc(x)}">${esc(x)}</button>`).join("")}</div><input data-o="${owner}" data-k="${esc(k+"_x")}" value="${esc(vals[k+"_x"]||"")}" placeholder="Autre…" style="margin-top:6px;width:100%"></div>`}
     if(t.k==="c") return `<div class="chips">${t.a.split("|").map(x=>`<button class="chip sm${v===x?" on":""}" ${da} data-c="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
     return "";
   }).join("");
 }
 function bindFields(m,after){
+  app.querySelectorAll("[data-mt]").forEach(e=>e.onclick=()=>{const o=e.dataset.mt,k=e.dataset.k;const f=(m.f[o]=m.f[o]||{});let a=(f[k]||"").split("|").filter(Boolean);a=a.includes(e.dataset.x)?a.filter(x=>x!==e.dataset.x):[...a,e.dataset.x];f[k]=a.join("|");e.classList.toggle("on");after()});
   app.querySelectorAll("[data-o]").forEach(e=>{
     const set=val=>{const o=e.dataset.o;(m.f[o]=m.f[o]||{})[e.dataset.k]=val;after()};
     if(e.dataset.c!==undefined) e.onclick=()=>{set(e.dataset.c);e.parentNode.querySelectorAll(".chip").forEach(c=>c.classList.toggle("on",c===e))};
@@ -658,7 +664,7 @@ function loadDemo(){
   const b=mk("302","BERNARD Louis","M",[{label:"PTH sur coxarthrose",date:d(2),cote:"G"}]);
   b.mots[d(1)]={sel:{douleur:1,mollets:0,pansref:0,hemo:0,radiopo:0,progres:1},f:{pansref:{"c0:":"aujourd'hui"}},sf:{},free:""};
   const c=mk("305","ROBERT Henri","M",[{label:"PTG sur gonarthrose",date:d(30),cote:"D"},{label:"Lavage-débridement",date:d(6),cote:"D"}],true);
-  c.mots[d(1)]={sel:{douleur:0,mollets:0,pansement:0,cicatrice:1,prel:2,atb:0,avisinf:0,evol:0,voie:0,crp:1,lever:0},f:{prel:{"d0:date":d(6),"t1:germe(s)":"S. aureus"},atb:{"d2:début":d(5),"t1:molécule(s) + posologie":"céfazoline 2 g x3/j IV","n3:semaines":"6"},_hbio:{"d0:bilan":d(2)},avisinf:{"d0:date":d(4),"t1:conclusion":"IV 2 semaines puis relais per os"},voie:{"d0:date":d(4)},crp:{"n0:mg/L":"85"}},sf:{},free:""};
+  c.mots[d(1)]={sel:{douleur:0,mollets:0,pansement:0,cicatrice:1,prel:2,atb:0,avisinf:0,evol:0,voie:0,crp:1,lever:0},f:{prel:{"d0:date":d(6),"m1:germe(s)":"S. aureus (SAMS)"},atb:{"d2:début":d(5),"m1:molécule(s)":"céfazoline|rifampicine","n3:semaines":"6"},_hbio:{"d0:bilan":d(2)},avisinf:{"d0:date":d(4),"t1:conclusion":"IV 2 semaines puis relais per os"},voie:{"d0:date":d(4)},crp:{"n0:mg/L":"85"}},sf:{},free:""};
   c.missions.push({id:uid(),text:"Prescrire bilan CRP",date:d(1),done:true,doneOn:d(1)});
   const e=mk("308","PETIT Lucas","M",[{label:"Ostéosynthèse de fracture de l'extrémité distale du radius par plaque antérieure",date:d(1),cote:"G"}]);
   DB.patients.push(a,b,c,e); save(); render(); toast("4 patients fictifs ajoutés");
@@ -687,7 +693,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v6";
+const VERSION="2026-12-14 v7";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
