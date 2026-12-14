@@ -24,15 +24,29 @@ main{padding:10px 10px calc(env(safe-area-inset-bottom) + 90px);max-width:720px;
 .pt .info{flex:1;min-width:0}
 .pt .sub{color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .badge{display:inline-block;font-size:12px;border-radius:10px;padding:2px 8px;margin-left:4px;vertical-align:middle}
-.b-ok{background:#e2f3e8;color:var(--ok)}.b-todo{background:#fbeee4;color:var(--warn)}.b-sep{background:#f8e1e1;color:var(--sep)}.b-mis{background:var(--acc2);color:var(--acc)}
+.b-ok{background:#e2f3e8;color:var(--ok)}.b-part{background:#fff4cc;color:#8a6500}.b-todo{background:#fbeee4;color:var(--warn)}.b-sep{background:#f8e1e1;color:var(--sep)}.b-mis{background:var(--acc2);color:var(--acc)}
 .btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 14px;font-size:15px;color:var(--ink)}
 .btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
 .btn.danger{color:var(--sep)}
 .btn.sm{padding:6px 10px;font-size:14px}
+.btn.on-part{background:#fff4cc;border-color:#e6c13c}.btn.on-done{background:#e2f3e8;border-color:#4caf78}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:8px 10px calc(env(safe-area-inset-bottom) + 8px);display:flex;gap:8px;z-index:6}
 .bar .btn{flex:1}
 .bar:empty{display:none}
+.stats{display:flex;gap:6px;margin-bottom:6px}
+.stat{flex:1;border:1px solid var(--line);border-radius:10px;padding:6px 2px;font-size:12px;display:flex;flex-direction:column;align-items:center;background:#fff;color:var(--ink)}
+.stat b{font-size:20px}
+.stat.sel{outline:2px solid var(--acc);outline-offset:-1px}
+.prog{display:flex;height:6px;border-radius:3px;background:#f3e1d6;overflow:hidden;margin-bottom:8px}
+.plist{background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.prow{display:flex;align-items:center;gap:8px;padding:9px 10px;border-top:1px solid var(--line);border-left:5px solid #e8a77f}
+.prow:first-child{border-top:0}
+.prow.st-partial{border-left-color:#e6c13c}.prow.st-done{border-left-color:#4caf78}
+.prow .room{font-weight:700;min-width:42px;font-size:15px}
+.prow .info{flex:1;min-width:0}
+.prow .nm{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .sub{color:var(--mute);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bar.up{bottom:calc(env(safe-area-inset-bottom) + 58px);border-top:1px solid var(--line);padding-bottom:8px}
 nav#tabs{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);display:flex;z-index:7;padding-bottom:env(safe-area-inset-bottom)}
 nav#tabs button{flex:1;border:0;background:none;padding:8px 2px 10px;font-size:12px;color:var(--mute);display:flex;flex-direction:column;align-items:center;gap:2px}
@@ -152,6 +166,15 @@ const dayDiff=(a,b)=>Math.round((Date.UTC(...b.split("-").map((x,i)=>i==1?x-1:+x
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 let DAY = today();
+const noAcc=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+function initials(nom,pre){return noAcc(((nom||"")[0]||"")+((pre||"")[0]||"")).toUpperCase()}
+function pname(p){return p.nom?`${p.nom.toUpperCase()} ${p.prenom||""}`.trim():(p.ini||"")}
+function pexp(p){return DB.fullNames===false?(p.ini||initials(p.nom,p.prenom)):pname(p)}
+function plabel(p){return `${p.chambre?"Ch. "+p.chambre+" – ":""}${pexp(p)}`}
+function splitName(str){const w=(str||"").trim().split(/\s+/).filter(Boolean);const nom=w.filter(x=>x.length>1&&x===x.toUpperCase()&&/[A-ZÀ-Ý]/.test(x));const pre=w.filter(x=>!nom.includes(x));if(!nom.length&&w.length){return {nom:w[0].toUpperCase(),prenom:w.slice(1).join(" ")}}return {nom:nom.join(" "),prenom:pre.join(" ")}}
+function cap(x){return x.toLowerCase().replace(/(^|[\s-])(\S)/g,(a,b,c)=>b+c.toUpperCase())}
+const ST={todo:{t:"à faire",c:"b-todo"},partial:{t:"à compléter",c:"b-part"},done:{t:"fini",c:"b-ok"}};
+function status(p,day){const m=p.mots&&p.mots[day];return m&&m.status?m.status:"todo"}
 let view = {name:"list"};
 
 /* ================= Mot ================= */
@@ -169,6 +192,7 @@ function getMot(p, day, create){
       if(k){const i=opts.indexOf(f[k])+gap; if(i>2){delete m.sel.pansref} else f[k]=opts[i];}
     }
     m.free=""; // infos du jour : on repart à vide
+    delete m.status; // chaque jour, le mot repart « à faire »
     m.copiedFrom=prev;
   }
   p.mots[day]=m; save(); return m;
@@ -200,7 +224,7 @@ function lc(s){return s && !/^[A-Z]{2}/.test(s)? s[0].toLowerCase()+s.slice(1):s
 function motText(p,day,withId){
   const m=getMot(p,day,false); if(!m) return "";
   const parts=[];
-  if(withId) parts.push(`${p.chambre?"Ch. "+p.chambre+" – ":""}${p.ini||""}`.trim());
+  if(withId) parts.push(plabel(p));
   const h=header(p,day); if(h) parts.push(h);
   SECTIONS.forEach(s=>{
     if(s.septic && !p.septique) return;
@@ -246,31 +270,43 @@ function r_(){
 }
 
 /* ---------- Liste ---------- */
+let FILTER="all", SEARCH="";
+const byRoom=(a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true});
 function renderList(){
   setHeader("Visite du "+frFull(DAY));
   $("#hdr").innerHTML=`<button id="bmore">⋯</button>`; $("#bmore").onclick=()=>go({name:"more"});
-  const ps=active().sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
-  const nMis=ps.reduce((n,p)=>n+(p.missions||[]).filter(m=>!m.done).length,0);
-  let h=`<div class="row" style="margin-bottom:10px"><button class="btn" id="bscan" style="flex:2">📷 Photos du plan</button><button class="btn" id="badd" style="flex:1">+ Patient</button></div>`;
-  if(!ps.length) h+=`<div class="empty">Aucun patient.<br>Prenez en photo le plan du service, ajoutez-les avec « + Patient »,<br>ou testez avec des patients fictifs.<br><br><button class="btn" id="bdemo">Charger des patients fictifs</button></div>`;
+  const all=active().sort(byRoom);
+  const cnt={todo:0,partial:0,done:0}; all.forEach(p=>cnt[status(p,DAY)]++);
+  const nMis=all.reduce((n,p)=>n+(p.missions||[]).filter(m=>!m.done).length,0);
+  const q=noAcc(SEARCH).toLowerCase();
+  const ps=all.filter(p=>(FILTER==="all"||status(p,DAY)===FILTER)&&(!q||noAcc(p.chambre+" "+pname(p)).toLowerCase().includes(q)));
+  let h=`<div class="row" style="margin-bottom:8px"><button class="btn" id="bscan" style="flex:2">📷 Photos du plan</button><button class="btn" id="badd" style="flex:1">+ Patient</button></div>`;
+  if(all.length){
+    h+=`<div class="stats">${[["all","Tous",all.length,""],["todo","À faire",cnt.todo,"b-todo"],["partial","À compléter",cnt.partial,"b-part"],["done","Finis",cnt.done,"b-ok"]].map(([k,t,n,c])=>`<button class="stat ${c}${FILTER===k?" sel":""}" data-f="${k}"><b>${n}</b>${t}</button>`).join("")}</div>
+    <div class="prog"><i class="b-ok" style="width:${100*cnt.done/all.length}%"></i><i class="b-part" style="width:${100*cnt.partial/all.length}%"></i></div>
+    <input id="search" type="search" placeholder="Rechercher (chambre, nom)…" value="${esc(SEARCH)}" style="width:100%;margin-bottom:8px">`;
+  }
+  if(!all.length) h+=`<div class="empty">Aucun patient.<br>Prenez en photo le plan du service, ajoutez-les avec « + Patient »,<br>ou testez avec des patients fictifs.<br><br><button class="btn" id="bdemo">Charger des patients fictifs</button></div>`;
+  else if(!ps.length) h+=`<div class="empty">Aucun patient dans ce filtre.</div>`;
+  h+=`<div class="plist">`;
   ps.forEach(p=>{
-    const done=p.mots&&p.mots[DAY];
+    const st=status(p,DAY);
     const o=(p.ops||[])[p.ops.length-1];
     const mis=(p.missions||[]).filter(m=>!m.done).length;
-    h+=`<div class="card pt" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div><b>${esc(p.ini||"")}</b>
-      ${done?'<span class="badge b-ok">mot fait</span>':'<span class="badge b-todo">à faire</span>'}
-      ${p.septique?'<span class="badge b-sep">septique</span>':""}${mis?`<span class="badge b-mis">${mis} mission${mis>1?"s":""}</span>`:""}</div>
-      <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:"Intervention à renseigner"}</div></div><div>›</div></div>`;
+    h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${p.septique?' <span class="badge b-sep">sept.</span>':""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
+      <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:"Intervention à renseigner"}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
   });
+  h+=`</div>`;
   app.innerHTML=h;
-  app.querySelectorAll(".pt").forEach(e=>e.onclick=()=>go({name:"patient",id:e.dataset.id}));
+  app.querySelectorAll(".prow").forEach(e=>e.onclick=()=>go({name:"patient",id:e.dataset.id}));
+  app.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{FILTER=b.dataset.f;renderList()});
+  if($("#search")) $("#search").oninput=e=>{SEARCH=e.target.value;const pos=e.target.selectionStart;renderList();const n=$("#search");n.focus();n.setSelectionRange(pos,pos)};
   $("#bscan").onclick=()=>go({name:"scan"}); if($("#bdemo")) $("#bdemo").onclick=loadDemo; $("#badd").onclick=()=>go({name:"edit"});
-  const nDone=ps.filter(p=>p.mots&&p.mots[DAY]).length;
-  if(ps.length) {bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots du jour (${nDone})</button>`;
-  $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot fait aujourd'hui"); copy(t)};}
+  if(all.length){bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots finis (${cnt.done})</button>`;
+  $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot fini aujourd'hui"); copy(t)};}
   const tb=document.querySelector('#tabs [data-tab="missions"]'); tb.innerHTML=`<b>✅</b>Missions du jour${nMis?` (${nMis})`:""}`;
 }
-function allText(){return DB.patients.filter(p=>!p.sortie||p.sortie>=DAY).filter(p=>p.mots&&p.mots[DAY]).sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true})).map(p=>motText(p,DAY,true)).join("\n\n----------\n\n")}
+function allText(){return DB.patients.filter(p=>!p.sortie||p.sortie>=DAY).filter(p=>status(p,DAY)==="done").sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true})).map(p=>motText(p,DAY,true)).join("\n\n----------\n\n")}
 async function exportDay(){
   const t=allText(); if(!t) return toast("Aucun mot fait ce jour");
   shareFile(DAY+".txt",`Mots du ${frFull(DAY)}\n\n`+t+"\n");
@@ -284,7 +320,7 @@ async function shareFile(name,body){
 /* ---------- Patient : mot du jour ---------- */
 function renderPatient(p){
   if(!p) return go({name:"list"});
-  setHeader(`${p.chambre?"Ch. "+p.chambre+" · ":""}${p.ini||""}`,{name:"list"});
+  setHeader(`${p.chambre?p.chambre+" · ":""}${pname(p)}`,{name:"list"});
   $("#hdr").innerHTML=`<button id="bed">Fiche</button>`; $("#bed").onclick=()=>go({name:"edit",id:p.id});
   const m=getMot(p,DAY,true);
   let h="";
@@ -307,7 +343,7 @@ function renderPatient(p){
   });
   h+=`<div class="card"><h2>Infos supplémentaires</h2><textarea id="free" placeholder="Tout ce qui n'est pas dans les choix…">${esc(m.free||"")}</textarea></div>`;
   h+=`<div class="card"><h2>Missions</h2><div id="mlist"></div><div class="chips" style="margin-top:6px">${QUICK.map(q=>`<button class="chip sm" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div><div class="row" style="margin-top:6px"><input id="newmis" placeholder="Nouvelle mission…" style="flex:1"><button class="btn sm" id="addmis">Ajouter</button></div></div>`;
-  h+=`<div class="card"><h2>Aperçu du mot</h2><pre class="mot" id="prev"></pre></div>`;
+  h+=`<div class="card"><div class="row" style="justify-content:space-between"><h2>Aperçu du mot</h2><button class="btn sm" id="bcp">Copier</button></div><pre class="mot" id="prev"></pre></div>`;
   app.innerHTML=h;
   const refresh=()=>{$("#prev").textContent=motText(p,DAY,false)};
   refresh(); renderMis(p);
@@ -322,12 +358,15 @@ function renderPatient(p){
   $("#free").oninput=e=>{m.free=e.target.value;save();refresh()};
   app.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{const v=$("#newmis");v.value=b.dataset.q+" ";v.focus()});
   $("#addmis").onclick=()=>{const v=$("#newmis").value.trim(); if(v){addMission(p,v);$("#newmis").value="";renderMis(p)}};
-  bar.innerHTML=`<button class="btn" id="bprev">‹ Précédent</button><button class="btn pri" id="bcp">Copier le mot</button><button class="btn" id="bnext">Suivant ›</button>`;
-  $("#bcp").onclick=()=>copy(motText(p,DAY,false));
-  const ps=active().sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
+  const stc=m.status||"todo";
+  bar.innerHTML=`<button class="btn sm" id="bprev" style="flex:0 0 44px">‹</button><button class="btn${stc==="partial"?" on-part":""}" id="bpart">À compléter</button><button class="btn${stc==="done"?" on-done":""}" id="bdone">Mot fini ✓</button><button class="btn sm" id="bnext" style="flex:0 0 44px">›</button>`;
+  const ps=active().sort(byRoom);
   const i=ps.findIndex(x=>x.id===p.id);
   $("#bprev").disabled=i<=0; $("#bnext").disabled=i>=ps.length-1;
   $("#bprev").onclick=()=>go({name:"patient",id:ps[i-1].id}); $("#bnext").onclick=()=>go({name:"patient",id:ps[i+1].id});
+  const setSt=st=>{m.status=st;save();const nx=ps.slice(i+1).concat(ps.slice(0,i)).find(x=>status(x,DAY)!=="done");toast(st==="done"?"Mot fini":"À compléter");go(nx?{name:"patient",id:nx.id}:{name:"list"})};
+  $("#bcp").onclick=()=>copy(motText(p,DAY,false));
+  $("#bpart").onclick=()=>setSt("partial"); $("#bdone").onclick=()=>setSt("done");
 }
 function label(v,p){return v.replace(/\{e\}/g,p.sexe==="F"?"e":"").replace(/\{J:[^}]*\}/g,"N").replace(/\{c:([^}]*)\}/g,(a,b)=>b.split("|").join("/")).replace(/\{\w:([^}=]*)(=[^}]*)?\}/g,"…")}
 function fieldsHTML(tpl,owner,vals){
@@ -360,18 +399,18 @@ function renderMis(p){
 function renderMissions(){
   setHeader("Missions du jour"); $("#hdr").innerHTML="";
   const ps=active().filter(p=>(p.missions||[]).some(x=>!x.done||x.doneOn===DAY)).sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
-  app.innerHTML=ps.length?ps.map(p=>`<div class="card"><b>${esc(p.chambre?"Ch. "+p.chambre+" · ":"")}${esc(p.ini)}</b><div id="m_${p.id}"></div></div>`).join(""):`<div class="empty">Aucune mission en cours.<br>Ajoutez-les pendant la visite, dans le mot de chaque patient.</div>`;
+  app.innerHTML=ps.length?ps.map(p=>`<div class="card"><b>${esc(p.chambre?"Ch. "+p.chambre+" · ":"")}${esc(pname(p))}</b><div id="m_${p.id}"></div></div>`).join(""):`<div class="empty">Aucune mission en cours.<br>Ajoutez-les pendant la visite, dans le mot de chaque patient.</div>`;
   ps.forEach(p=>{const el=document.getElementById("m_"+p.id); el.id="mlist"; renderMis(p); el.id="m_"+p.id;});
-  const t=ps.map(p=>`${p.chambre?"Ch. "+p.chambre+" – ":""}${p.ini}\n`+p.missions.filter(x=>!x.done).map(x=>"- "+x.text).join("\n")).join("\n\n");
+  const t=ps.map(p=>`${p.chambre?"Ch. "+p.chambre+" – ":""}${pname(p)}\n`+p.missions.filter(x=>!x.done).map(x=>"- "+x.text).join("\n")).join("\n\n");
   if(ps.length){bar.innerHTML=`<button class="btn pri" id="bcm">Copier la liste</button>`; $("#bcm").onclick=()=>t?copy(t):toast("Rien à copier");}
 }
 
 /* ---------- Fiche patient ---------- */
 function renderEdit(p){
-  const isNew=!p; p=p?JSON.parse(JSON.stringify(p)):{id:uid(),chambre:"",ini:"",sexe:"",ops:[],missions:[],mots:{},septique:false};
+  const isNew=!p; p=p?JSON.parse(JSON.stringify(p)):{id:uid(),chambre:"",nom:"",prenom:"",ini:"",sexe:"",ops:[],missions:[],mots:{},septique:false};
   setHeader(isNew?"Nouveau patient":"Fiche patient",isNew?{name:"list"}:{name:"patient",id:p.id}); $("#hdr").innerHTML="";
   const draw=()=>{
-    let h=`<div class="card"><div class="row"><label style="flex:1">Chambre<br><input id="ch" value="${esc(p.chambre)}" inputmode="numeric" style="width:100%"></label><label style="flex:1">Initiales<br><input id="ini" value="${esc(p.ini)}" style="width:100%" autocapitalize="characters"></label></div>
+    let h=`<div class="card"><div class="row"><label style="flex:1">Chambre<br><input id="ch" value="${esc(p.chambre)}" inputmode="numeric" style="width:100%"></label></div><div class="row" style="margin-top:8px"><label style="flex:1">Nom<br><input id="nom" value="${esc(p.nom||"")}" style="width:100%" autocapitalize="characters"></label><label style="flex:1">Prénom<br><input id="pre" value="${esc(p.prenom||"")}" style="width:100%" autocapitalize="words"></label></div>
       <div class="row" style="margin-top:8px"><span class="mute">Sexe</span>${["M","F"].map(s=>`<button class="chip sm${p.sexe===s?" on":""}" data-sx="${s}">${s==="M"?"Homme":"Femme"}</button>`).join("")}</div></div>`;
     h+=`<div class="card"><h2>Interventions</h2>`;
     p.ops.forEach((o,i)=>{h+=`<div class="item"><div><b>${o.motif?"Hospitalisation : ":""}${esc(o.label)}</b>${o.cote?" ("+{D:"droit",G:"gauche",B:"bilatéral"}[o.cote]+")":""}</div><div class="mute">${o.motif?"Entrée":"Opéré"} le ${o.date?frFull(o.date):"…"} · J${o.date?dayDiff(o.date,DAY):"…"}</div><button class="btn sm danger" data-del="${i}">Retirer</button></div>`});
@@ -379,7 +418,7 @@ function renderEdit(p){
     if(!isNew) h+=`<div class="card"><h2>Sortie</h2><div class="row"><input type="date" id="sortie" value="${esc(p.sortie||"")}"><button class="btn sm" id="sortieAuj">Sort aujourd'hui</button></div><div class="mute" style="margin-top:4px">Le patient disparaît de la liste après sa date de sortie mais reste dans le récap de la semaine.</div></div>
       <div class="card"><button class="btn danger" id="delp">Supprimer ce patient</button></div>`;
     app.innerHTML=h;
-    $("#ch").oninput=e=>p.chambre=e.target.value.trim(); $("#ini").oninput=e=>p.ini=e.target.value.trim().toUpperCase();
+    $("#ch").oninput=e=>p.chambre=e.target.value.trim(); $("#nom").oninput=e=>{p.nom=e.target.value.trim().toUpperCase();p.ini=initials(p.nom,p.prenom)}; $("#pre").oninput=e=>{p.prenom=e.target.value.trim();p.ini=initials(p.nom,p.prenom)};
     app.querySelectorAll("[data-sx]").forEach(b=>b.onclick=()=>{p.sexe=b.dataset.sx;draw()});
     app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{p.ops.splice(+b.dataset.del,1);draw()});
     $("#addop").onclick=()=>opForm(false); $("#addhosp").onclick=()=>opForm(true);
@@ -422,7 +461,7 @@ function renderEdit(p){
   const commit=()=>{const i=DB.patients.findIndex(x=>x.id===p.id); if(i<0)DB.patients.push(p); else DB.patients[i]=p; save()};
   draw();
   bar.innerHTML=`<button class="btn pri" id="bsave">Enregistrer</button>`;
-  $("#bsave").onclick=()=>{if(!p.chambre&&!p.ini) return toast("Chambre ou initiales requises"); commit(); go({name:"patient",id:p.id})};
+  $("#bsave").onclick=()=>{if(!p.chambre&&!p.nom) return toast("Chambre ou nom requis"); commit(); go({name:"patient",id:p.id})};
 }
 
 
@@ -452,31 +491,32 @@ function parseLines(text){
     // NOM en majuscules puis Prénom ; sinon les deux premiers mots
     const up=words.filter(w=>w===w.toUpperCase());
     let nom=up[0]||words[0]; let pre=words.find(w=>w!==nom&&w!==w.toUpperCase())||words.find(w=>w!==nom)||"";
-    const ini=(nom[0]+(pre?pre[0]:"")).toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
-    out.push({ch,ini,line:l});
+    const nomAll=words.filter(w=>w===w.toUpperCase()&&w.length>1&&!NOT_NAME.test(w));
+    const nomStr=(nomAll.length?nomAll.slice(0,3):[nom]).join(" ").toUpperCase();
+    out.push({ch,name:(nomStr+" "+(pre&&pre!==pre.toUpperCase()?cap(pre):"")).trim(),line:l});
   });
   return out;
 }
 function mergeRows(list){
   list.forEach(r=>{const k=r.ch; const ex=SCAN.rows.find(x=>x.ch===k); if(!ex){
     const known=active().find(p=>String(p.chambre).toUpperCase()===k);
-    r.known=known?known.id:null; r.on=!known||(known.ini||"")!==r.ini; r.same=known&&(known.ini||"")===r.ini; SCAN.rows.push(r);}});
+    r.known=known?known.id:null; r.same=!!known&&noAcc(pname(known)).toUpperCase()===noAcc(r.name).toUpperCase(); r.on=!r.same; SCAN.rows.push(r);}});
   SCAN.rows.sort((a,b)=>a.ch.localeCompare(b.ch,"fr",{numeric:true}));
 }
 function renderScan(){
   setHeader("Plan du service",{name:"list"}); $("#hdr").innerHTML="";
   const seen=new Set(SCAN.rows.map(r=>r.ch));
   const gone=SCAN.rows.length?active().filter(p=>p.chambre&&!seen.has(String(p.chambre).toUpperCase())):[];
-  let h=`<div class="card"><div class="mute">Prenez une ou plusieurs photos du plan (imprimé ou écran). La lecture se fait sur le téléphone : rien n'est envoyé sur internet, et seuls la chambre et les initiales sont gardés.</div>
+  let h=`<div class="card"><div class="mute">Prenez une ou plusieurs photos du plan (imprimé ou écran). La lecture se fait sur le téléphone : rien n'est envoyé sur internet, et la photo n'est pas conservée.</div>
     <div class="row" style="margin-top:8px"><label class="btn pri" style="flex:1;text-align:center">📷 Prendre / ajouter une photo<input type="file" id="ph" accept="image/*" capture="environment" multiple hidden></label></div>
     <div class="row" style="margin-top:6px"><label class="btn sm" style="flex:1;text-align:center">Choisir dans la galerie<input type="file" id="ph2" accept="image/*" multiple hidden></label></div>
     <button class="btn sm" id="phdemo" style="width:100%;margin-top:6px">Essayer avec un plan fictif</button>
     <div id="prog" class="mute" style="margin-top:6px">${SCAN.busy?"Lecture en cours…":SCAN.raw.length?SCAN.raw.length+" photo(s) lue(s).":""}</div></div>`;
   if(SCAN.rows.length){
     h+=`<div class="card"><h2>Patients trouvés (${SCAN.rows.length})</h2><div class="mute">Cochez ceux à ajouter ou mettre à jour. Corrigez si besoin.</div>`;
-    SCAN.rows.forEach((r,i)=>{h+=`<div class="row item"><input type="checkbox" data-on="${i}" ${r.on?"checked":""} style="width:22px;height:22px"><input data-ch="${i}" value="${esc(r.ch)}" style="width:70px"><input data-ini="${i}" value="${esc(r.ini)}" style="width:70px" autocapitalize="characters"><span class="mute" style="flex:1">${r.same?"déjà dans la liste":r.known?"remplace le patient actuel":"nouveau"}</span></div>`});
+    SCAN.rows.forEach((r,i)=>{h+=`<div class="row item"><input type="checkbox" data-on="${i}" ${r.on?"checked":""} style="width:22px;height:22px"><input data-ch="${i}" value="${esc(r.ch)}" style="width:70px"><input data-ini="${i}" value="${esc(r.name)}" style="flex:1;min-width:0"></div><div class="mute" style="margin:-4px 0 4px 30px">${r.same?"déjà dans la liste":r.known?"remplace "+esc(pname(DB.patients.find(x=>x.id===r.known))):"nouveau"}</div>`});
     h+=`</div>`;
-    if(gone.length){h+=`<div class="card"><h2>Absents des photos</h2><div class="mute">Cochez ceux qui sont sortis.</div>`;gone.forEach(p=>h+=`<label class="row item"><input type="checkbox" data-gone="${p.id}" style="width:22px;height:22px"> Ch. ${esc(p.chambre)} · ${esc(p.ini)}</label>`);h+=`</div>`}
+    if(gone.length){h+=`<div class="card"><h2>Absents des photos</h2><div class="mute">Cochez ceux qui sont sortis.</div>`;gone.forEach(p=>h+=`<label class="row item"><input type="checkbox" data-gone="${p.id}" style="width:22px;height:22px"> Ch. ${esc(p.chambre)} · ${esc(pname(p))}</label>`);h+=`</div>`}
     h+=`<div class="card"><details><summary class="mute">Texte lu (vérification)</summary><pre class="mot">${esc(SCAN.raw.join("\n\n—\n\n"))}</pre></details></div>`;
   }
   app.innerHTML=h;
@@ -504,7 +544,7 @@ function renderScan(){
   $("#phdemo").onclick=async()=>{const bl=await (await fetch("demo/plan-exemple.jpg")).blob(); DEMO_SCAN=true; onFiles({target:{files:[new File([bl],"plan-exemple.jpg",{type:"image/jpeg"})]}})};
   app.querySelectorAll("[data-on]").forEach(c=>c.onchange=()=>SCAN.rows[+c.dataset.on].on=c.checked);
   app.querySelectorAll("[data-ch]").forEach(c=>c.oninput=()=>SCAN.rows[+c.dataset.ch].ch=c.value.trim().toUpperCase());
-  app.querySelectorAll("[data-ini]").forEach(c=>c.oninput=()=>SCAN.rows[+c.dataset.ini].ini=c.value.trim().toUpperCase());
+  app.querySelectorAll("[data-ini]").forEach(c=>c.oninput=()=>SCAN.rows[+c.dataset.ini].name=c.value.trim());
   bar.innerHTML=SCAN.rows.length?`<button class="btn" id="sreset">Recommencer</button><button class="btn pri" id="sok">Mettre à jour la liste</button>`:"";
   if(!SCAN.rows.length) return;
   $("#sreset").onclick=()=>{SCAN={rows:[],raw:[],busy:false};renderScan()};
@@ -512,9 +552,10 @@ function renderScan(){
     let add=0,out=0; const tomorrow=iso(new Date(Date.now()+864e5));
     SCAN.rows.filter(r=>r.on&&r.ch).forEach(r=>{
       const cur=active().find(p=>String(p.chambre).toUpperCase()===r.ch);
-      if(cur&&(cur.ini||"")===r.ini) return;
+      if(cur&&noAcc(pname(cur)).toUpperCase()===noAcc(r.name).toUpperCase()) return;
+      const nm=splitName(r.name);
       if(cur){cur.sortie=tomorrow;out++}
-      DB.patients.push({id:uid(),demo:DEMO_SCAN||undefined,chambre:r.ch,ini:r.ini,sexe:"",ops:[],missions:[],mots:{},septique:false}); add++;
+      DB.patients.push({id:uid(),demo:DEMO_SCAN||undefined,chambre:r.ch,nom:nm.nom,prenom:nm.prenom,ini:initials(nm.nom,nm.prenom),sexe:"",ops:[],missions:[],mots:{},septique:false}); add++;
     });
     app.querySelectorAll("[data-gone]:checked").forEach(c=>{const p=DB.patients.find(x=>x.id===c.dataset.gone); if(p){p.sortie=tomorrow;out++}});
     save(); SCAN={rows:[],raw:[],busy:false}; DEMO_SCAN=false; go({name:"list"}); toast(`${add} ajouté(s), ${out} sorti(s)`);
@@ -553,7 +594,7 @@ function recapText(from,to){
   if(!ps.length) return "";
   const out=[`RÉCAP DE LA SEMAINE DU ${frFull(from)} AU ${frFull(to)}\n${ps.length} patient${ps.length>1?"s":""}`];
   ps.forEach(p=>{
-    const L=[`${p.chambre?"Ch. "+p.chambre+" – ":""}${p.ini||""}${p.septique?" – SEPTIQUE":""}`];
+    const L=[`${plabel(p)}${p.septique?" – SEPTIQUE":""}`];
     (p.ops||[]).forEach(o=>L.push(`${o.motif?"Hospitalisé pour ":""}${o.label}${o.cote?" ("+{D:"droit",G:"gauche",B:"bilatéral"}[o.cote]+")":""} le ${o.date?frFull(o.date):"…"}`));
     if(p.sortie&&p.sortie<=iso(new Date(new Date(to+"T12:00:00").getTime()+864e5))){const d=iso(new Date(new Date(p.sortie+"T12:00:00").getTime()-864e5));L.push(`Sorti${p.sexe==="F"?"e":""} le ${frFull(d)}`)}
     else{const o=(p.ops||[])[p.ops.length-1]; L.push(`Toujours hospitalisé${p.sexe==="F"?"e":""}${o&&o.date?" (J"+dayDiff(o.date,to)+")":""}`)}
@@ -574,16 +615,16 @@ function recapText(from,to){
 /* ---------- Démo ---------- */
 function loadDemo(){
   const d=n=>iso(new Date(Date.now()-n*864e5));
-  const mk=(ch,ini,sexe,ops,sept)=>({id:uid(),demo:true,chambre:ch,ini,sexe,ops,missions:[],mots:{},septique:!!sept});
-  const a=mk("301","MJ","F",[{label:"Réduction et ostéosynthèse de fracture pertrochantérienne par clou gamma court",date:d(18),cote:"D"}]);
+  const mk=(ch,nm,sexe,ops,sept)=>{const[nom,prenom]=nm.split(" ");return {id:uid(),demo:true,chambre:ch,nom,prenom,ini:initials(nom,prenom),sexe,ops,missions:[],mots:{},septique:!!sept}};
+  const a=mk("301","MARTIN Jeanne","F",[{label:"Réduction et ostéosynthèse de fracture pertrochantérienne par clou gamma court",date:d(18),cote:"D"}]);
   a.mots[d(1)]={sel:{douleur:0,mollets:0,pansement:0,cicatrice:0,hb:2,crp:0,radiopo:0,radioctl:0,lever:0,progres:0,transit:0,avis:0},f:{hb:{"n0:g/dL":"10,4"},_hbio:{"d0:bilan":d(3)},avis:{"s0:spécialité":"gériatrique"}},sf:{},free:""};
   a.missions.push({id:uid(),text:"Demander avis gériatrique",date:d(1),done:false});
-  const b=mk("302","BL","M",[{label:"PTH sur coxarthrose",date:d(2),cote:"G"}]);
+  const b=mk("302","BERNARD Louis","M",[{label:"PTH sur coxarthrose",date:d(2),cote:"G"}]);
   b.mots[d(1)]={sel:{douleur:1,mollets:0,pansref:0,hemo:0,radiopo:0,progres:1},f:{pansref:{"c0:":"aujourd'hui"}},sf:{},free:""};
-  const c=mk("305","RH","M",[{label:"PTG sur gonarthrose",date:d(30),cote:"D"},{label:"Lavage-débridement",date:d(6),cote:"D"}],true);
+  const c=mk("305","ROBERT Henri","M",[{label:"PTG sur gonarthrose",date:d(30),cote:"D"},{label:"Lavage-débridement",date:d(6),cote:"D"}],true);
   c.mots[d(1)]={sel:{douleur:0,mollets:0,pansement:0,cicatrice:1,prel:2,atb:0,avisinf:0,evol:0,voie:0,crp:1,lever:0},f:{prel:{"d0:date":d(6),"t1:germe(s)":"S. aureus"},atb:{"d2:début":d(5),"t1:molécule(s) + posologie":"céfazoline 2 g x3/j IV","n3:semaines":"6"},_hbio:{"d0:bilan":d(2)},avisinf:{"d0:date":d(4),"t1:conclusion":"IV 2 semaines puis relais per os"},voie:{"d0:date":d(4)},crp:{"n0:mg/L":"85"}},sf:{},free:""};
   c.missions.push({id:uid(),text:"Prescrire bilan CRP",date:d(1),done:true,doneOn:d(1)});
-  const e=mk("308","PL","M",[{label:"Ostéosynthèse de fracture de l'extrémité distale du radius par plaque antérieure",date:d(1),cote:"G"}]);
+  const e=mk("308","PETIT Lucas","M",[{label:"Ostéosynthèse de fracture de l'extrémité distale du radius par plaque antérieure",date:d(1),cote:"G"}]);
   DB.patients.push(a,b,c,e); save(); render(); toast("4 patients fictifs ajoutés");
 }
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>go({name:b.dataset.tab}));
@@ -595,9 +636,11 @@ function renderMore(){
   <div class="card"><h2>Sauvegarde</h2><div class="mute">Les données restent uniquement sur ce téléphone. Gardez une sauvegarde de temps en temps.</div>
   <div class="row" style="margin-top:8px"><button class="btn sm" id="bk">Exporter la sauvegarde</button><label class="btn sm">Restaurer<input type="file" id="rs" accept=".json" hidden></label></div></div>
   <div class="card"><h2>Version</h2><div class="row"><span class="mute" style="flex:1">${VERSION}</span><button class="btn sm" id="bupd">Mettre à jour l'appli</button></div><div class="mute" style="margin-top:4px">Vos patients et vos mots sont conservés.</div></div>
+  <div class="card"><h2>Export</h2><label class="switch"><input type="checkbox" id="fulln" ${DB.fullNames===false?"":"checked"}> Noms complets dans les exports</label><div class="mute">Décoché : chambre + initiales seulement.</div></div>
   <div class="card"><h2>Patients fictifs (test)</h2><div class="row"><button class="btn sm" id="dmadd">Charger</button><button class="btn sm danger" id="dmdel">Effacer les patients fictifs</button></div></div>
   <div class="card"><h2>Interventions ajoutées</h2>${(DB.custom||[]).length?DB.custom.map((c,i)=>`<div class="row item"><span style="flex:1">${esc(c.label)} <span class="mute">(${c.cat}, ${c.sub})</span></span><button class="btn sm danger" data-rc="${i}">×</button></div>`).join(""):'<div class="mute">Aucune.</div>'}</div>`;
   $("#bupd").onclick=forceUpdate;
+  $("#fulln").onchange=e=>{DB.fullNames=e.target.checked;save()};
   $("#dmadd").onclick=()=>{loadDemo();go({name:"list"})};
   $("#dmdel").onclick=()=>{DB.patients=DB.patients.filter(p=>!p.demo);save();toast("Patients fictifs effacés")};
   $("#day").onchange=e=>{if(e.target.value){DAY=e.target.value;toast("Visite du "+frFull(DAY))}};
@@ -608,7 +651,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v4";
+const VERSION="2026-12-14 v5";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
