@@ -157,7 +157,7 @@ const SECTIONS = [
     {id:"transit", v:["Reprise des selles et de la miction ok","Pas de reprise des selles depuis {n:jours} jours","Rétention urinaire, sondage"]},
     {id:"fievre", v:["{n:nb} épisode fébrile {c:hier|cette nuit}, non récidivant","{n:nb} épisodes fébriles {c:hier|cette nuit}, récidivants"]},
     {id:"avis", v:["Avis {s:spécialité=gériatrique|cardiologique|infectiologique|anesthésique|néphrologique} en attente","Avis {s:spécialité=gériatrique|cardiologique|infectiologique|anesthésique|néphrologique} réalisé le {d:date} : {t:conclusion}"]},
-    {id:"sortie", v:["Projet de sortie : {c:domicile|SSR|EHPAD}, date prévue le {d:date}","Demande de SSR en cours"]}
+    {id:"sortie", v:["Projet de sortie : {c:domicile|SSR|EHPAD}, date prévue le {d:date}","Demande de SSR en cours","Sortie ce jour vers {c:domicile|SSR|EHPAD}"], exit:2}
   ]}
 ];
 const QUICK=["Demander avis","Prescrire bilan","Prescrire radio de contrôle","Appeler la famille","Demande de SSR","Revoir le pansement","Ordonnance de sortie"];
@@ -308,7 +308,7 @@ function renderList(){
     const st=status(p,DAY);
     const o=(p.ops||[])[p.ops.length-1];
     const mis=(p.missions||[]).filter(m=>!m.done).length;
-    h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${p.septique?' <span class="badge b-sep">sept.</span>':""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
+    h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${!p.nom?' <span class="mute">(nom à compléter)</span>':""}${p.sortie?' <span class="badge b-mis">sortie</span>':""}${p.septique?' <span class="badge b-sep">sept.</span>':""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
       <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:"Intervention à renseigner"}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
   });
   h+=`</div>`;
@@ -335,7 +335,7 @@ async function shareFile(name,body){
 /* ---------- Patient : mot du jour ---------- */
 const ILAB={douleur:"Douleur",mollets:"Mollets",pansement:"Pansement",pansref:"Réfection du pansement",cicatrice:"Cicatrice",deficit:"Neurologique",hemo:"Hémodynamique",confusion:"Confusion",
  prel:"Prélèvements",atb:"Antibiothérapie",avisinf:"Avis infectiologique",evol:"Évolution",voie:"Voie d'abord",hb:"Hémoglobine",crp:"CRP / inflammation",rein:"Fonction rénale",iono:"Ionogramme",transf:"Transfusion",pasbilan:"Prochain bilan",
- radiopo:"Radio post-op",radioctl:"Radio de contrôle",autreimg:"Autre imagerie",lever:"Lever",progres:"Progression",transit:"Transit / miction",fievre:"Fièvre",avis:"Avis",sortie:"Projet de sortie"};
+ radiopo:"Radio post-op",radioctl:"Radio de contrôle",autreimg:"Autre imagerie",lever:"Lever",progres:"Progression",transit:"Transit / miction",fievre:"Fièvre",avis:"Avis",sortie:"Sortie"};
 const SHORT={gen:"Général",inf:"Infectieux",bio:"Biologie",img:"Imagerie",reed:"Rééduc",aut:"Autres"};
 let STEP={pid:null,i:0};
 function renderPatient(p){
@@ -393,6 +393,7 @@ function renderPatient(p){
   app.querySelectorAll(".chip[data-it]").forEach(b=>b.onclick=()=>{
     const id=b.dataset.it,v=+b.dataset.v;
     if(m.sel[id]===v){delete m.sel[id]} else {m.sel[id]=v; const ms=ITEM[id].mission; if(ms&&ms[v]) addMission(p,ms[v],id);}
+    const ex=ITEM[id].exit; if(ex!==undefined){ if(m.sel[id]===ex){p.sortie=iso(new Date(new Date(DAY+"T12:00:00").getTime()+864e5));toast("Sortie ce jour : disparaîtra de la liste demain")} else if(p.sortie) delete p.sortie; }
     save(); const y=window.scrollY; renderPatient(p); window.scrollTo(0,y);
   });
   bindFields(m,()=>{save();refresh()});
@@ -539,16 +540,27 @@ function parseLines(text){
   });
   return out;
 }
+function lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]}
+const normN=x=>noAcc(x).toUpperCase().replace(/[^A-Z ]/g,"").trim();
+function findMatch(name,ch){
+  const nm=splitName(name), N=normN(nm.nom), P=normN(nm.prenom);
+  let best=null,score=99;
+  active().forEach(p=>{
+    if(p.nom){const d=lev(N,normN(p.nom))+(P&&p.prenom&&P[0]!==normN(p.prenom)[0]?2:0); if(d<score&&d<=Math.max(1,Math.floor(N.length/4))){best=p;score=d}}
+    else if(String(p.chambre).toUpperCase()===ch&&p.ini&&p.ini===initials(nm.nom,nm.prenom)&&score>0){best=p;score=0.5}
+  });
+  return best;
+}
 function mergeRows(list){
   list.forEach(r=>{const k=r.ch; const ex=SCAN.rows.find(x=>x.ch===k); if(!ex){
-    const known=active().find(p=>String(p.chambre).toUpperCase()===k);
-    r.known=known?known.id:null; r.same=!!known&&noAcc(pname(known)).toUpperCase()===noAcc(r.name).toUpperCase(); r.on=!r.same; SCAN.rows.push(r);}});
+    const known=findMatch(r.name,k);
+    r.known=known?known.id:null; r.moved=!!known&&String(known.chambre).toUpperCase()!==k; r.same=!!known&&!r.moved; r.on=!r.same; SCAN.rows.push(r);}});
   SCAN.rows.sort((a,b)=>a.ch.localeCompare(b.ch,"fr",{numeric:true}));
 }
 function renderScan(){
   setHeader("Plan du service",{name:"list"}); $("#hdr").innerHTML="";
-  const seen=new Set(SCAN.rows.map(r=>r.ch));
-  const gone=SCAN.rows.length?active().filter(p=>p.chambre&&!seen.has(String(p.chambre).toUpperCase())):[];
+  const seen=new Set(SCAN.rows.map(r=>r.known).filter(Boolean));
+  const gone=SCAN.rows.length?active().filter(p=>!seen.has(p.id)):[];
   let h=`<div class="card"><div class="mute">Prenez une ou plusieurs photos du plan (imprimé ou écran). La lecture se fait sur le téléphone : rien n'est envoyé sur internet, et la photo n'est pas conservée.</div>
     <div class="row" style="margin-top:8px"><label class="btn pri" style="flex:1;text-align:center">📷 Prendre / ajouter une photo<input type="file" id="ph" accept="image/*" capture="environment" multiple hidden></label></div>
     <div class="row" style="margin-top:6px"><label class="btn sm" style="flex:1;text-align:center">Choisir dans la galerie<input type="file" id="ph2" accept="image/*" multiple hidden></label></div>
@@ -556,7 +568,7 @@ function renderScan(){
     <div id="prog" class="mute" style="margin-top:6px">${SCAN.busy?"Lecture en cours…":SCAN.raw.length?SCAN.raw.length+" photo(s) lue(s).":""}</div></div>`;
   if(SCAN.rows.length){
     h+=`<div class="card"><h2>Patients trouvés (${SCAN.rows.length})</h2><div class="mute">Cochez ceux à ajouter ou mettre à jour. Corrigez si besoin.</div>`;
-    SCAN.rows.forEach((r,i)=>{h+=`<div class="row item"><input type="checkbox" data-on="${i}" ${r.on?"checked":""} style="width:22px;height:22px"><input data-ch="${i}" value="${esc(r.ch)}" style="width:70px"><input data-ini="${i}" value="${esc(r.name)}" style="flex:1;min-width:0"></div><div class="mute" style="margin:-4px 0 4px 30px">${r.same?"déjà dans la liste":r.known?"remplace "+esc(pname(DB.patients.find(x=>x.id===r.known))):"nouveau"}</div>`});
+    SCAN.rows.forEach((r,i)=>{h+=`<div class="row item"><input type="checkbox" data-on="${i}" ${r.on?"checked":""} style="width:22px;height:22px"><input data-ch="${i}" value="${esc(r.ch)}" style="width:70px"><input data-ini="${i}" value="${esc(r.name)}" style="flex:1;min-width:0"></div><div class="mute" style="margin:-4px 0 4px 30px">${r.same?"déjà suivi : mot de la veille repris":r.moved?"déjà suivi, change de chambre ("+esc(DB.patients.find(x=>x.id===r.known).chambre)+" → "+esc(r.ch)+")":"nouveau patient"}</div>`});
     h+=`</div>`;
     if(gone.length){h+=`<div class="card"><h2>Absents des photos</h2><div class="mute">Cochez ceux qui sont sortis.</div>`;gone.forEach(p=>h+=`<label class="row item"><input type="checkbox" data-gone="${p.id}" style="width:22px;height:22px"> Ch. ${esc(p.chambre)} · ${esc(pname(p))}</label>`);h+=`</div>`}
     h+=`<div class="card"><details><summary class="mute">Texte lu (vérification)</summary><pre class="mot">${esc(SCAN.raw.join("\n\n—\n\n"))}</pre></details></div>`;
@@ -593,14 +605,13 @@ function renderScan(){
   $("#sok").onclick=()=>{
     let add=0,out=0; const tomorrow=iso(new Date(Date.now()+864e5));
     SCAN.rows.filter(r=>r.on&&r.ch).forEach(r=>{
-      const cur=active().find(p=>String(p.chambre).toUpperCase()===r.ch);
-      if(cur&&noAcc(pname(cur)).toUpperCase()===noAcc(r.name).toUpperCase()) return;
       const nm=splitName(r.name);
-      if(cur){cur.sortie=tomorrow;out++}
+      const cur=r.known&&DB.patients.find(x=>x.id===r.known);
+      if(cur){cur.chambre=r.ch; if(!cur.nom){cur.nom=nm.nom;cur.prenom=nm.prenom} return;}
       DB.patients.push({id:uid(),demo:DEMO_SCAN||undefined,chambre:r.ch,nom:nm.nom,prenom:nm.prenom,ini:initials(nm.nom,nm.prenom),sexe:"",ops:[],missions:[],mots:{},septique:false}); add++;
     });
-    app.querySelectorAll("[data-gone]:checked").forEach(c=>{const p=DB.patients.find(x=>x.id===c.dataset.gone); if(p){p.sortie=tomorrow;out++}});
-    save(); SCAN={rows:[],raw:[],busy:false}; DEMO_SCAN=false; go({name:"list"}); toast(`${add} ajouté(s), ${out} sorti(s)`);
+    app.querySelectorAll("[data-gone]:checked").forEach(c=>{const p=DB.patients.find(x=>x.id===c.dataset.gone); if(p){p.sortie=DAY;out++}});
+    save(); SCAN={rows:[],raw:[],busy:false}; DEMO_SCAN=false; go({name:"list"}); toast(`${add} nouveau(x), ${out} sorti(s)`);
   };
 }
 
@@ -693,7 +704,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v7";
+const VERSION="2026-12-14 v8";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
