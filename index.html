@@ -34,6 +34,18 @@ main{padding:10px 10px calc(env(safe-area-inset-bottom) + 90px);max-width:720px;
 .bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:8px 10px calc(env(safe-area-inset-bottom) + 8px);display:flex;gap:8px;z-index:6}
 .bar .btn{flex:1}
 .bar:empty{display:none}
+.steps{position:sticky;top:calc(env(safe-area-inset-top) + 52px);z-index:4;display:flex;gap:6px;overflow-x:auto;padding:8px 2px;margin:-10px -10px 10px;padding-left:10px;padding-right:10px;background:var(--bg);border-bottom:1px solid var(--line);scrollbar-width:none}
+.steps::-webkit-scrollbar{display:none}
+.step{flex:0 0 auto;border:1px solid var(--line);background:#fff;border-radius:16px;padding:6px 12px;font-size:14px;color:var(--ink);position:relative}
+.step.has::after{content:"";position:absolute;top:3px;right:4px;width:6px;height:6px;border-radius:3px;background:var(--ok)}
+.step.cur{background:var(--acc);border-color:var(--acc);color:#fff}
+.step.sep{border-color:#e7a3a3}
+.pane{background:#fff;border:1px solid var(--line);border-radius:14px;padding:6px 14px 14px}
+.it{padding:12px 0 12px;border-bottom:1px solid #eef1f4}
+.it:last-of-type{border-bottom:0}
+.il{font-size:12px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;margin:0 0 7px}
+.it.set .il{color:var(--acc)}
+.link{background:none;border:0;color:var(--acc);font-size:15px;padding:12px 0 2px}
 .stats{display:flex;gap:6px;margin-bottom:6px}
 .stat{flex:1;border:1px solid var(--line);border-radius:10px;padding:6px 2px;font-size:12px;display:flex;flex-direction:column;align-items:center;background:#fff;color:var(--ink)}
 .stat b{font-size:20px}
@@ -125,8 +137,8 @@ const SECTIONS = [
     {id:"voie", v:["PICC line posé le {d:date}","Midline posé le {d:date}","VVP posée le {d:date}"]}
   ]},
   {id:"bio", title:"Sur le plan biologique (dernier bilan en date du {d:bilan}) :", items:[
-    {id:"hb", v:["Hb {n:g/dL} g/dL","Hb {n:g/dL} g/dL, stable","Hb {n:g/dL} g/dL, en baisse","Hb {n:g/dL} g/dL, en hausse"]},
-    {id:"crp", v:["Pas de syndrome inflammatoire biologique","CRP {n:mg/L} mg/L, en baisse","CRP {n:mg/L} mg/L, en hausse"]},
+    {id:"hb", v:["Hb {n:g/dL} g/dL","Hb {n:g/dL} g/dL, {c:stable|en baisse|en hausse}"]},
+    {id:"crp", v:["Pas de syndrome inflammatoire biologique","CRP {n:mg/L} mg/L, {c:en baisse|en hausse|stable}"]},
     {id:"rein", v:["Fonction rénale normale","Créatinine {n:µmol/L} µmol/L"]},
     {id:"iono", v:["Ionogramme normal","Ionogramme : {t:anomalie}"]},
     {id:"transf", v:["Transfusion de {n:nb} CGR le {d:date}"]},
@@ -318,54 +330,78 @@ async function shareFile(name,body){
 }
 
 /* ---------- Patient : mot du jour ---------- */
+const ILAB={douleur:"Douleur",mollets:"Mollets",pansement:"Pansement",pansref:"Réfection du pansement",cicatrice:"Cicatrice",deficit:"Neurologique",hemo:"Hémodynamique",confusion:"Confusion",
+ prel:"Prélèvements",atb:"Antibiothérapie",avisinf:"Avis infectiologique",evol:"Évolution",voie:"Voie d'abord",hb:"Hémoglobine",crp:"CRP / inflammation",rein:"Fonction rénale",iono:"Ionogramme",transf:"Transfusion",pasbilan:"Prochain bilan",
+ radiopo:"Radio post-op",radioctl:"Radio de contrôle",autreimg:"Autre imagerie",lever:"Lever",progres:"Progression",transit:"Transit / miction",fievre:"Fièvre",avis:"Avis",sortie:"Projet de sortie"};
+const SHORT={gen:"Général",inf:"Infectieux",bio:"Biologie",img:"Imagerie",reed:"Rééduc",aut:"Autres"};
+let STEP={pid:null,i:0};
 function renderPatient(p){
   if(!p) return go({name:"list"});
+  if(STEP.pid!==p.id) STEP={pid:p.id,i:0};
   setHeader(`${p.chambre?p.chambre+" · ":""}${pname(p)}`,{name:"list"});
   $("#hdr").innerHTML=`<button id="bed">Fiche</button>`; $("#bed").onclick=()=>go({name:"edit",id:p.id});
   const m=getMot(p,DAY,true);
-  let h="";
-  if(m.copiedFrom) h+=`<div class="mute" style="margin:0 2px 8px">Repris du mot du ${fr(m.copiedFrom)} : modifiez ce qui a changé.</div>`;
-  h+=`<div class="card"><div class="switch"><input type="checkbox" id="sep" ${p.septique?"checked":""}><label for="sep">Patient septique</label></div></div>`;
-  SECTIONS.forEach(s=>{
-    if(s.septic&&!p.septique) return;
-    h+=`<div class="card${s.septic?" sep-card":""}"><h2>${esc(s.title.replace(/\s*\(.*|\s*:$/g,""))}</h2>`;
-    const ht=tokens(s.title).filter(t=>t.k!=="e");
-    if(ht.length) h+=`<div class="fields">${fieldsHTML(s.title,"_h"+s.id,m.f["_h"+s.id]||{})}</div>`;
-    s.items.forEach(it=>{
-      const sel=m.sel[it.id];
-      h+=`<div class="item"><div class="chips">`;
-      it.v.forEach((v,i)=>h+=`<button class="chip${sel===i?" on":""}" data-it="${it.id}" data-v="${i}">${esc(label(v,p))}</button>`);
-      h+=`</div>`;
-      if(sel!==undefined) {const fh=fieldsHTML(it.v[sel],it.id,m.f[it.id]||{}); if(fh) h+=`<div class="fields">${fh}</div>`;}
-      h+=`</div>`;
-    });
-    h+=`<div class="free"><textarea rows="1" data-sf="${s.id}" placeholder="Autre (texte libre)…">${esc(m.sf[s.id]||"")}</textarea></div></div>`;
-  });
-  h+=`<div class="card"><h2>Infos supplémentaires</h2><textarea id="free" placeholder="Tout ce qui n'est pas dans les choix…">${esc(m.free||"")}</textarea></div>`;
-  h+=`<div class="card"><h2>Missions</h2><div id="mlist"></div><div class="chips" style="margin-top:6px">${QUICK.map(q=>`<button class="chip sm" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div><div class="row" style="margin-top:6px"><input id="newmis" placeholder="Nouvelle mission…" style="flex:1"><button class="btn sm" id="addmis">Ajouter</button></div></div>`;
-  h+=`<div class="card"><div class="row" style="justify-content:space-between"><h2>Aperçu du mot</h2><button class="btn sm" id="bcp">Copier</button></div><pre class="mot" id="prev"></pre></div>`;
+  const steps=[...SECTIONS.map(s=>({k:s.id,t:SHORT[s.id],s})),{k:"infos",t:"Infos +"},{k:"mis",t:"Missions"},{k:"prev",t:"Aperçu"}];
+  if(STEP.i>=steps.length) STEP.i=0;
+  const cur=steps[STEP.i];
+  const has=st=>{if(st.s){if(st.s.septic&&!p.septique)return false;return st.s.items.some(it=>m.sel[it.id]!==undefined)||!!(m.sf[st.s.id]||"").trim()}
+    if(st.k==="infos")return !!(m.free||"").trim(); if(st.k==="mis")return (p.missions||[]).some(x=>!x.done); return false};
+  let h=`<div class="steps" id="steps">${steps.map((st,i)=>`<button class="step${i===STEP.i?" cur":""}${has(st)?" has":""}${st.k==="inf"&&p.septique?" sep":""}" data-step="${i}">${st.t}</button>`).join("")}</div>`;
+  if(m.copiedFrom&&STEP.i===0) h+=`<div class="mute" style="margin:2px 4px 10px">Repris du mot du ${fr(m.copiedFrom)} : ne modifiez que ce qui a changé.</div>`;
+  h+=`<div class="pane">`;
+  if(cur.s){
+    const s=cur.s;
+    if(s.septic&&!p.septique){
+      h+=`<div class="empty" style="padding:24px 8px">Ce patient n'est pas marqué septique.<br><br><button class="btn pri" id="sepon">Marquer septique</button></div>`;
+    } else {
+      if(s.septic) h+=`<div class="row" style="justify-content:flex-end;margin-bottom:4px"><button class="btn sm" id="sepoff">Retirer « septique »</button></div>`;
+      const ht=tokens(s.title).filter(t=>t.k!=="e");
+      if(ht.length) h+=`<div class="it"><div class="il">Date du dernier bilan</div><div class="fields" style="margin:0;padding:0">${fieldsHTML(s.title,"_h"+s.id,m.f["_h"+s.id]||{})}</div></div>`;
+      s.items.forEach(it=>{
+        const sel=m.sel[it.id];
+        h+=`<div class="it${sel!==undefined?" set":""}"><div class="il">${esc(ILAB[it.id]||"")}</div><div class="chips">`;
+        it.v.forEach((v,i)=>h+=`<button class="chip${sel===i?" on":""}" data-it="${it.id}" data-v="${i}">${esc(label(v,p))}</button>`);
+        h+=`</div>`;
+        if(sel!==undefined) {const fh=fieldsHTML(it.v[sel],it.id,m.f[it.id]||{}); if(fh) h+=`<div class="fields">${fh}</div>`;}
+        h+=`</div>`;
+      });
+      const sf=m.sf[s.id]||"";
+      h+=sf?`<div class="it"><div class="il">Texte libre</div><textarea rows="2" data-sf="${s.id}">${esc(sf)}</textarea></div>`:`<button class="link" id="addsf">+ Ajouter un texte libre</button>`;
+    }
+  } else if(cur.k==="infos"){
+    h+=`<div class="il">Infos supplémentaires (fin du mot)</div><textarea id="free" rows="5" placeholder="Tout ce qui n'est pas dans les choix…">${esc(m.free||"")}</textarea>`;
+  } else if(cur.k==="mis"){
+    h+=`<div class="il">Missions de l'après-midi</div><div id="mlist"></div><div class="chips" style="margin-top:10px">${QUICK.map(q=>`<button class="chip sm" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div><div class="row" style="margin-top:8px"><input id="newmis" placeholder="Nouvelle mission…" style="flex:1"><button class="btn sm" id="addmis">Ajouter</button></div>`;
+  } else {
+    h+=`<div class="row" style="justify-content:space-between;margin-bottom:6px"><div class="il" style="margin:0">Aperçu du mot</div><button class="btn sm" id="bcp">Copier</button></div><pre class="mot" id="prev"></pre>`;
+  }
+  h+=`</div>`;
+  if(STEP.i<steps.length-1) h+=`<button class="btn" id="bnextstep" style="width:100%;margin-top:10px">${steps[STEP.i+1].t} ›</button>`;
   app.innerHTML=h;
-  const refresh=()=>{$("#prev").textContent=motText(p,DAY,false)};
-  refresh(); renderMis(p);
-  $("#sep").onchange=e=>{p.septique=e.target.checked;save();renderPatient(p)};
+  const cs=app.querySelector(".step.cur"); if(cs) cs.scrollIntoView({inline:"center",block:"nearest"});
+  const refresh=()=>{const pv=$("#prev"); if(pv) pv.textContent=motText(p,DAY,false)};
+  refresh(); if($("#mlist")) renderMis(p);
+  const goStep=i=>{STEP.i=i;renderPatient(p);window.scrollTo(0,0)};
+  app.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>goStep(+b.dataset.step));
+  if($("#bnextstep")) $("#bnextstep").onclick=()=>goStep(STEP.i+1);
+  if($("#sepon")) $("#sepon").onclick=()=>{p.septique=true;save();renderPatient(p)};
+  if($("#sepoff")) $("#sepoff").onclick=()=>{p.septique=false;save();renderPatient(p)};
+  if($("#addsf")) $("#addsf").onclick=()=>{m.sf[cur.s.id]=" ";renderPatient(p);const t=app.querySelector("[data-sf]");t.value="";t.focus()};
   app.querySelectorAll(".chip[data-it]").forEach(b=>b.onclick=()=>{
     const id=b.dataset.it,v=+b.dataset.v;
     if(m.sel[id]===v){delete m.sel[id]} else {m.sel[id]=v; const ms=ITEM[id].mission; if(ms&&ms[v]) addMission(p,ms[v],id);}
     save(); const y=window.scrollY; renderPatient(p); window.scrollTo(0,y);
   });
   bindFields(m,()=>{save();refresh()});
-  app.querySelectorAll("[data-sf]").forEach(t=>t.oninput=()=>{m.sf[t.dataset.sf]=t.value;save();refresh()});
-  $("#free").oninput=e=>{m.free=e.target.value;save();refresh()};
+  app.querySelectorAll("[data-sf]").forEach(t=>t.oninput=()=>{m.sf[t.dataset.sf]=t.value;save()});
+  if($("#free")) $("#free").oninput=e=>{m.free=e.target.value;save()};
   app.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{const v=$("#newmis");v.value=b.dataset.q+" ";v.focus()});
-  $("#addmis").onclick=()=>{const v=$("#newmis").value.trim(); if(v){addMission(p,v);$("#newmis").value="";renderMis(p)}};
+  if($("#addmis")) $("#addmis").onclick=()=>{const v=$("#newmis").value.trim(); if(v){addMission(p,v);$("#newmis").value="";renderMis(p)}};
+  if($("#bcp")) $("#bcp").onclick=()=>copy(motText(p,DAY,false));
   const stc=m.status||"todo";
-  bar.innerHTML=`<button class="btn sm" id="bprev" style="flex:0 0 44px">‹</button><button class="btn${stc==="partial"?" on-part":""}" id="bpart">À compléter</button><button class="btn${stc==="done"?" on-done":""}" id="bdone">Mot fini ✓</button><button class="btn sm" id="bnext" style="flex:0 0 44px">›</button>`;
-  const ps=active().sort(byRoom);
-  const i=ps.findIndex(x=>x.id===p.id);
-  $("#bprev").disabled=i<=0; $("#bnext").disabled=i>=ps.length-1;
-  $("#bprev").onclick=()=>go({name:"patient",id:ps[i-1].id}); $("#bnext").onclick=()=>go({name:"patient",id:ps[i+1].id});
+  bar.innerHTML=`<button class="btn${stc==="partial"?" on-part":""}" id="bpart">À compléter</button><button class="btn pri${stc==="done"?" on-done":""}" id="bdone">Mot fini ✓</button>`;
+  const ps=active().sort(byRoom); const i=ps.findIndex(x=>x.id===p.id);
   const setSt=st=>{m.status=st;save();const nx=ps.slice(i+1).concat(ps.slice(0,i)).find(x=>status(x,DAY)!=="done");toast(st==="done"?"Mot fini":"À compléter");go(nx?{name:"patient",id:nx.id}:{name:"list"})};
-  $("#bcp").onclick=()=>copy(motText(p,DAY,false));
   $("#bpart").onclick=()=>setSt("partial"); $("#bdone").onclick=()=>setSt("done");
 }
 function label(v,p){return v.replace(/\{e\}/g,p.sexe==="F"?"e":"").replace(/\{J:[^}]*\}/g,"N").replace(/\{c:([^}]*)\}/g,(a,b)=>b.split("|").join("/")).replace(/\{\w:([^}=]*)(=[^}]*)?\}/g,"…")}
@@ -617,7 +653,7 @@ function loadDemo(){
   const d=n=>iso(new Date(Date.now()-n*864e5));
   const mk=(ch,nm,sexe,ops,sept)=>{const[nom,prenom]=nm.split(" ");return {id:uid(),demo:true,chambre:ch,nom,prenom,ini:initials(nom,prenom),sexe,ops,missions:[],mots:{},septique:!!sept}};
   const a=mk("301","MARTIN Jeanne","F",[{label:"Réduction et ostéosynthèse de fracture pertrochantérienne par clou gamma court",date:d(18),cote:"D"}]);
-  a.mots[d(1)]={sel:{douleur:0,mollets:0,pansement:0,cicatrice:0,hb:2,crp:0,radiopo:0,radioctl:0,lever:0,progres:0,transit:0,avis:0},f:{hb:{"n0:g/dL":"10,4"},_hbio:{"d0:bilan":d(3)},avis:{"s0:spécialité":"gériatrique"}},sf:{},free:""};
+  a.mots[d(1)]={sel:{douleur:0,mollets:0,pansement:0,cicatrice:0,hb:1,crp:0,radiopo:0,radioctl:0,lever:0,progres:0,transit:0,avis:0},f:{hb:{"n0:g/dL":"10,4","c1:":"en baisse"},_hbio:{"d0:bilan":d(3)},avis:{"s0:spécialité":"gériatrique"}},sf:{},free:""};
   a.missions.push({id:uid(),text:"Demander avis gériatrique",date:d(1),done:false});
   const b=mk("302","BERNARD Louis","M",[{label:"PTH sur coxarthrose",date:d(2),cote:"G"}]);
   b.mots[d(1)]={sel:{douleur:1,mollets:0,pansref:0,hemo:0,radiopo:0,progres:1},f:{pansref:{"c0:":"aujourd'hui"}},sf:{},free:""};
@@ -651,7 +687,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v5";
+const VERSION="2026-12-14 v6";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
