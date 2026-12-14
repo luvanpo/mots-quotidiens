@@ -656,7 +656,7 @@ function renderExport(){
   setHeader("Export"); $("#hdr").innerHTML="";
   if(!REC.from){REC.to=DAY;REC.from=iso(new Date(new Date(DAY+"T12:00:00").getTime()-6*864e5))}
   const nDone=DB.patients.filter(p=>p.mots&&p.mots[DAY]).length;
-  const direct=!!DB.gClientId;
+  const direct=!!(team()||DB.gClientId);
   app.innerHTML=`<div class="card"><h2>Mots du jour</h2>
     <div class="row"><input type="date" id="xday" value="${DAY}"><span class="mute">${nDone} mot${nDone>1?"s":""}</span></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="xcopy" style="flex:1">Copier</button><button class="btn" id="xfile" style="flex:1">Exporter vers Drive</button></div>
@@ -669,10 +669,10 @@ function renderExport(){
   setTimeout(upd,0);
   $("#xday").onchange=e=>{if(e.target.value){DAY=e.target.value;renderExport()}};
   $("#xcopy").onclick=()=>{const t=allText();t?copy(t):toast("Aucun mot ce jour")};
-  $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; direct?driveUpload(`${DAY} – ${USER}`,()=>dayHTML(DAY)):shareFile(DAY+".txt",body)};
+  $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; sendDrive(`${DAY} – ${USER}`,()=>dayHTML(DAY),DAY+".txt",body)};
   $("#rfrom").onchange=e=>{REC.from=e.target.value;upd()}; $("#rto").onchange=e=>{REC.to=e.target.value;upd()};
   $("#rcopy").onclick=()=>copy(recapText(REC.from,REC.to));
-  $("#rfile").onclick=()=>{const body=recapText(REC.from,REC.to)+"\n"; direct?driveUpload(`Récap semaine du ${fr(REC.from)} au ${fr(REC.to)} – ${USER}`,()=>recapHTML(REC.from,REC.to)):shareFile(`recap-semaine-${REC.from}-au-${REC.to}.txt`,body)};
+  $("#rfile").onclick=()=>{const body=recapText(REC.from,REC.to)+"\n"; sendDrive(`Récap semaine du ${fr(REC.from)} au ${fr(REC.to)} – ${USER}`,()=>recapHTML(REC.from,REC.to),`recap-semaine-${REC.from}-au-${REC.to}.txt`,body)};
 }
 function motLines(p,day){const t=motText(p,day,false);return t?t.split("\n").map(x=>x.trim()).filter(Boolean):[]}
 function recapText(from,to){
@@ -745,6 +745,25 @@ async function driveUpload(name,build){
   }catch(e){console.error(e);toast("Échec de l'envoi : "+e.message)}
 }
 
+/* ---------- Drive de l'équipe (script Google de Lucien, sans connexion) ---------- */
+const TEAM_KEY="motsq_team";
+function team(){try{return JSON.parse(localStorage.getItem(TEAM_KEY))}catch(e){return null}}
+function setTeam(t){if(t&&t.url)localStorage.setItem(TEAM_KEY,JSON.stringify({url:t.url.trim(),cle:(t.cle||"").trim()}));else localStorage.removeItem(TEAM_KEY)}
+function inviteLink(){const t=team();return location.origin+location.pathname+"#equipe="+btoa(unescape(encodeURIComponent(JSON.stringify(t))))}
+(function readInvite(){const m=location.hash.match(/#equipe=(.+)/);if(!m)return;try{setTeam(JSON.parse(decodeURIComponent(escape(atob(m[1])))));history.replaceState(null,"",location.pathname);setTimeout(()=>toast("Drive de l'équipe configuré"),800)}catch(e){}})();
+async function teamUpload(name,build){
+  const t=team(); if(!navigator.onLine) return toast("Pas de réseau : réessayez plus tard");
+  try{toast("Envoi vers Drive…");const html=typeof build==="function"?await build():build;
+    const r=await fetch(t.url,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({cle:t.cle,nom:name,html})});
+    const j=await r.json(); if(!j.ok) throw new Error(j.erreur||"refusé"); toast(`Envoyé : Semaine de salle / ${name}`);
+  }catch(e){console.error(e);toast("Échec de l'envoi : "+e.message)}
+}
+function sendDrive(name,build,fallbackName,fallbackText){
+  if(team()) return teamUpload(name,build);
+  if(DB.gClientId) return driveUpload(name,build);
+  return shareFile(fallbackName,fallbackText);
+}
+
 /* ---------- Document Drive (mise en page + liens « Copier ») ---------- */
 const COPY_URL=new URL("copie.html",location.href).href;
 async function packText(t){
@@ -801,7 +820,11 @@ function renderMore(){
   <div class="card"><h2>Sauvegarde</h2><div class="mute">Les données restent uniquement sur ce téléphone. Gardez une sauvegarde de temps en temps.</div>
   <div class="row" style="margin-top:8px"><button class="btn sm" id="bk">Exporter la sauvegarde</button><label class="btn sm">Restaurer<input type="file" id="rs" accept=".json" hidden></label></div></div>
   <div class="card"><h2>Version</h2><div class="row"><span class="mute" style="flex:1">${VERSION}</span><button class="btn sm" id="bupd">Mettre à jour l'appli</button></div><div class="mute" style="margin-top:4px">Vos patients et vos mots sont conservés.</div></div>
-  <div class="card"><h2>Google Drive</h2><div class="mute">Identifiant client OAuth (se termine par .apps.googleusercontent.com). Laissez vide pour passer par le menu de partage.</div>
+  <div class="card"><h2>Drive de l'équipe</h2><div class="mute">Adresse du script Google et clé : les mots partent dans « Semaine de salle » sans connexion Google.</div>
+    <input id="turl" value="${esc((team()||{}).url||"")}" placeholder="Adresse du script ou lien d'invitation" style="width:100%;margin-top:6px">
+    <input id="tcle" value="${esc((team()||{}).cle||"")}" placeholder="Clé" style="width:100%;margin-top:6px">
+    <div class="row" style="margin-top:6px"><button class="btn sm" id="tsave">Enregistrer</button><button class="btn sm" id="ttest">Tester</button><button class="btn sm" id="tinv">Lien pour les co-internes</button></div></div>
+  <div class="card"><h2>Google Drive (connexion personnelle)</h2><div class="mute">Identifiant client OAuth (se termine par .apps.googleusercontent.com). Laissez vide pour passer par le menu de partage.</div>
     <input id="gcid" value="${esc(DB.gClientId||"")}" placeholder="xxxx.apps.googleusercontent.com" style="width:100%;margin-top:6px">
     <div class="row" style="margin-top:6px"><button class="btn sm" id="gtest">Tester l'envoi</button></div></div>
   <div class="card"><h2>Export</h2><label class="switch"><input type="checkbox" id="fulln" ${DB.fullNames===false?"":"checked"}> Noms complets dans les exports</label><div class="mute">Décoché : chambre + initiales seulement.</div></div>
@@ -809,6 +832,10 @@ function renderMore(){
   <div class="card"><h2>Interventions ajoutées</h2>${(DB.custom||[]).length?DB.custom.map((c,i)=>`<div class="row item"><span style="flex:1">${esc(c.label)} <span class="mute">(${c.cat}, ${c.sub})</span></span><button class="btn sm danger" data-rc="${i}">×</button></div>`).join(""):'<div class="mute">Aucune.</div>'}</div>`;
   $("#bupd").onclick=forceUpdate;
   $("#bwho").onclick=()=>go({name:"who"});
+  const readT=()=>{const v=$("#turl").value,m=v.match(/#equipe=(.+)/);if(m){try{return JSON.parse(decodeURIComponent(escape(atob(m[1].trim()))))}catch(e){}}return {url:v,cle:$("#tcle").value}};
+  $("#tsave").onclick=()=>{setTeam(readT());toast(team()?"Enregistré":"Supprimé");renderMore()};
+  $("#ttest").onclick=()=>{setTeam(readT());if(!team())return toast("Adresse manquante");teamUpload("Test appli – "+USER,"<html><body><p>Test d'envoi depuis l'appli Mots quotidiens.</p></body></html>")};
+  $("#tinv").onclick=()=>{if(!team())return toast("Enregistrez d'abord l'adresse");copy(inviteLink());toast("Lien copié : envoyez-le à vos co-internes")};
   $("#gcid").onchange=e=>{DB.gClientId=e.target.value.trim()||null;gToken=null;save();toast("Enregistré")};
   $("#gtest").onclick=()=>{if(!DB.gClientId)return toast("Collez d'abord l'identifiant");driveUpload("Test appli mots","Ceci est un test d'envoi depuis l'appli Mots quotidiens.")};
   $("#fulln").onchange=e=>{DB.fullNames=e.target.checked;save()};
@@ -822,7 +849,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v13";
+const VERSION="2026-12-14 v14";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
