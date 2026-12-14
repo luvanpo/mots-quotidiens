@@ -165,6 +165,7 @@ const ITEM = {}; SECTIONS.forEach(s=>s.items.forEach(it=>ITEM[it.id]=it));
 
 /* ================= Données ================= */
 const KEY="motsq_v1";
+const SHARED_FOLDER_ID=""; // dossier « Semaine de salle » de Lucien, partagé avec les co-internes
 const GOOGLE_CLIENT_ID="282815335995-b9tosn646eagik0g9ndk3lbufgaf7d6b.apps.googleusercontent.com";
 const PROFILES_KEY="motsq_profiles", CUR_KEY="motsq_current";
 const slug=n=>noAcc0(n).toLowerCase().replace(/[^a-z0-9]+/g,"-");
@@ -659,7 +660,7 @@ function renderExport(){
   app.innerHTML=`<div class="card"><h2>Mots du jour</h2>
     <div class="row"><input type="date" id="xday" value="${DAY}"><span class="mute">${nDone} mot${nDone>1?"s":""}</span></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="xcopy" style="flex:1">Copier</button><button class="btn" id="xfile" style="flex:1">Exporter vers Drive</button></div>
-    <div class="mute" style="margin-top:6px">${direct?`Envoie le document <b>${DAY} – ${esc(USER)}</b> dans le dossier Drive « semaine de salle » (remplacé s'il existe déjà).`:`Crée le fichier <b>${DAY}.txt</b> : dans le menu de partage, choisissez Drive. Pour un envoi direct, configurez Google Drive dans ⋯ → Réglages.`}</div></div>
+    <div class="mute" style="margin-top:6px">${direct?`Envoie le document <b>${DAY} – ${esc(USER)}</b> dans le dossier Drive « Semaine de salle » (remplacé s'il existe déjà).`:`Crée le fichier <b>${DAY}.txt</b> : dans le menu de partage, choisissez Drive. Pour un envoi direct, configurez Google Drive dans ⋯ → Réglages.`}</div></div>
   <div class="card"><h2>Récap de la semaine</h2>
     <div class="row"><label class="mute">Du<br><input type="date" id="rfrom" value="${REC.from}"></label><label class="mute">au<br><input type="date" id="rto" value="${REC.to}"></label></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="rcopy" style="flex:1">Copier le récap</button><button class="btn" id="rfile" style="flex:1">Exporter vers Drive</button></div>
@@ -701,14 +702,14 @@ function recapText(from,to){
 
 
 /* ---------- Google Drive (envoi direct) ---------- */
-const FOLDER="semaine de salle";
+const FOLDER="Semaine de salle";
 let gToken=null,gExp=0;
 function loadGis(){return new Promise((ok,ko)=>{if(window.google&&google.accounts&&google.accounts.oauth2)return ok();const s=document.createElement("script");s.src="https://accounts.google.com/gsi/client";s.onload=ok;s.onerror=()=>ko(new Error("Pas de connexion internet"));document.head.appendChild(s)})}
 let tokenClient=null, pendingAuth=null;
 function initGoogle(){ // chargé à l'avance : sur téléphone, la fenêtre Google doit s'ouvrir directement au toucher du bouton
   if(!DB.gClientId||!navigator.onLine) return Promise.resolve();
   return loadGis().then(()=>{ if(tokenClient) return;
-    tokenClient=google.accounts.oauth2.initTokenClient({client_id:DB.gClientId,scope:"https://www.googleapis.com/auth/drive.file",
+    tokenClient=google.accounts.oauth2.initTokenClient({client_id:DB.gClientId,scope:SHARED_FOLDER_ID?"https://www.googleapis.com/auth/drive":"https://www.googleapis.com/auth/drive.file",
       callback:r=>{const pa=pendingAuth;pendingAuth=null;if(r.error){pa&&pa.ko(new Error(r.error));return}gToken=r.access_token;gExp=Date.now()+r.expires_in*1000;pa&&pa.ok(gToken)},
       error_callback:e=>{const pa=pendingAuth;pendingAuth=null;pa&&pa.ko(new Error(e.type==="popup_closed"?"connexion annulée":e.type==="popup_failed_to_open"?"fenêtre Google bloquée":(e.type||"connexion refusée")))}});
   }).catch(()=>{});
@@ -721,7 +722,8 @@ function gAuth(){ // appelée de façon synchrone dans le clic
 async function gApi(url,opt={}){const t=await gAuth();const r=await fetch(url,{...opt,headers:{...(opt.headers||{}),Authorization:"Bearer "+t}});if(!r.ok)throw new Error("Drive "+r.status);return r.json()}
 const qs=x=>x.replace(/\\/g,"\\\\").replace(/'/g,"\\'");
 async function driveFolder(){
-  if(DB.gFolder){try{const f=await gApi(`https://www.googleapis.com/drive/v3/files/${DB.gFolder}?fields=id,trashed`);if(!f.trashed)return f.id}catch(e){}}
+  if(SHARED_FOLDER_ID){try{const f=await gApi(`https://www.googleapis.com/drive/v3/files/${SHARED_FOLDER_ID}?fields=id,trashed&supportsAllDrives=true`);if(!f.trashed)return f.id}catch(e){throw new Error("dossier partagé inaccessible : demandez à Lucien de vous le partager")}}
+  if(DB.gFolder){try{const f=await gApi(`https://www.googleapis.com/drive/v3/files/${DB.gFolder}?fields=id,trashed,name`);if(!f.trashed){if(f.name!==FOLDER)await gApi(`https://www.googleapis.com/drive/v3/files/${f.id}?fields=id`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:FOLDER})});return f.id}}catch(e){}}
   const l=await gApi("https://www.googleapis.com/drive/v3/files?fields=files(id)&q="+encodeURIComponent(`name='${qs(FOLDER)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`));
   let id=l.files[0]&&l.files[0].id;
   if(!id) id=(await gApi("https://www.googleapis.com/drive/v3/files?fields=id",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:FOLDER,mimeType:"application/vnd.google-apps.folder"})})).id;
@@ -820,7 +822,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v12";
+const VERSION="2026-12-14 v13";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
