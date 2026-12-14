@@ -166,11 +166,26 @@ const ITEM = {}; SECTIONS.forEach(s=>s.items.forEach(it=>ITEM[it.id]=it));
 /* ================= Données ================= */
 const KEY="motsq_v1";
 const GOOGLE_CLIENT_ID="282815335995-b9tosn646eagik0g9ndk3lbufgaf7d6b.apps.googleusercontent.com";
+const PROFILES_KEY="motsq_profiles", CUR_KEY="motsq_current";
+const slug=n=>noAcc0(n).toLowerCase().replace(/[^a-z0-9]+/g,"-");
+function noAcc0(x){return String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"")}
+function profiles(){try{return JSON.parse(localStorage.getItem(PROFILES_KEY))||[]}catch(e){return []}}
+let USER=localStorage.getItem(CUR_KEY)||null;
+function dbKey(){return "motsq_p_"+slug(USER)}
+function load(){if(!USER) return {patients:[],custom:[]}; try{return JSON.parse(localStorage.getItem(dbKey()))||{patients:[],custom:[]}}catch(e){return {patients:[],custom:[]}}}
+function save(){if(USER) localStorage.setItem(dbKey(),JSON.stringify(DB))}
+function setUser(name){
+  name=name.trim(); if(!name) return;
+  const ps=profiles(); if(!ps.some(x=>slug(x)===slug(name))){ps.push(name);localStorage.setItem(PROFILES_KEY,JSON.stringify(ps))}
+  const first=!localStorage.getItem("motsq_p_"+slug(name));
+  USER=ps.find(x=>slug(x)===slug(name)); localStorage.setItem(CUR_KEY,USER);
+  if(first&&localStorage.getItem(KEY)&&ps.length===1){localStorage.setItem(dbKey(),localStorage.getItem(KEY));localStorage.removeItem(KEY)} // reprise des données d'avant les comptes
+  DB=load(); if(!DB.gClientId) DB.gClientId=GOOGLE_CLIENT_ID; gToken=null; SCAN={rows:[],raw:[],busy:false}; go({name:"list"});
+}
 let DB = load();
 if(!DB.gClientId) DB.gClientId=GOOGLE_CLIENT_ID;
 setTimeout(()=>initGoogle&&initGoogle(),1500);
-function load(){try{return JSON.parse(localStorage.getItem(KEY))||{patients:[],custom:[]}}catch(e){return {patients:[],custom:[]}}}
-function save(){localStorage.setItem(KEY,JSON.stringify(DB))}
+
 const uid=()=>Math.random().toString(36).slice(2,10);
 const pad=n=>String(n).padStart(2,"0");
 const iso=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
@@ -269,7 +284,18 @@ function active(){return DB.patients.filter(p=>!p.sortie||p.sortie>DAY)}
 function setHeader(title,backTo){$("#title").textContent=title;const b=$("#back");b.hidden=!backTo;b.onclick=backTo?()=>go(backTo):null}
 
 const TABS=["list","missions","export"];
+function renderWho(){
+  setHeader("Mots quotidiens"); $("#hdr").innerHTML="";
+  const ps=profiles();
+  app.innerHTML=`<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:40px">👋</div><h2 style="text-transform:none;font-size:20px;letter-spacing:0">Qui fait la visite ?</h2>
+    <div class="mute">Chaque interne a son propre compte sur ce téléphone : ses patients, ses mots, ses missions.</div></div>
+    ${ps.length?`<div class="plist" style="margin-bottom:12px">${ps.map(n=>`<div class="prow" data-u="${esc(n)}" style="border-left-color:var(--acc)"><div class="info"><div class="nm">${esc(n)}</div></div><span>›</span></div>`).join("")}</div>`:""}
+    <div class="card"><div class="il">${ps.length?"Nouveau compte":"Votre prénom"}</div><div class="row"><input id="uname" placeholder="Prénom" style="flex:1" autocapitalize="words"><button class="btn pri" id="uok">OK</button></div></div>`;
+  app.querySelectorAll("[data-u]").forEach(e=>e.onclick=()=>setUser(e.dataset.u));
+  $("#uok").onclick=()=>setUser($("#uname").value); $("#uname").onkeydown=e=>{if(e.key==="Enter")setUser(e.target.value)};
+}
 function render(){
+  if(!USER&&view.name!=="who") view={name:"who"};
   const tabbed=TABS.includes(view.name);
   document.body.classList.toggle("withtabs",tabbed);
   $("#tabs").style.display=tabbed?"flex":"none";
@@ -279,6 +305,7 @@ function render(){
   r_();
 }
 function r_(){
+  if(view.name==="who") return renderWho();
   if(view.name==="export") return renderExport();
   if(view.name==="list") return renderList();
   if(view.name==="patient") return renderPatient(DB.patients.find(p=>p.id===view.id));
@@ -292,7 +319,7 @@ function r_(){
 let FILTER="all", SEARCH="";
 const byRoom=(a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true});
 function renderList(){
-  setHeader("Visite du "+frFull(DAY));
+  setHeader(`${USER} · ${frFull(DAY).slice(0,5)}`);
   $("#hdr").innerHTML=`<button id="bmore">⋯</button>`; $("#bmore").onclick=()=>go({name:"more"});
   const all=active().sort(byRoom);
   const cnt={todo:0,partial:0,done:0}; all.forEach(p=>cnt[status(p,DAY)]++);
@@ -632,7 +659,7 @@ function renderExport(){
   app.innerHTML=`<div class="card"><h2>Mots du jour</h2>
     <div class="row"><input type="date" id="xday" value="${DAY}"><span class="mute">${nDone} mot${nDone>1?"s":""}</span></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="xcopy" style="flex:1">Copier</button><button class="btn" id="xfile" style="flex:1">Exporter vers Drive</button></div>
-    <div class="mute" style="margin-top:6px">${direct?`Envoie le document <b>${DAY}</b> dans le dossier Drive « semaine de salle » (remplacé s'il existe déjà).`:`Crée le fichier <b>${DAY}.txt</b> : dans le menu de partage, choisissez Drive. Pour un envoi direct, configurez Google Drive dans ⋯ → Réglages.`}</div></div>
+    <div class="mute" style="margin-top:6px">${direct?`Envoie le document <b>${DAY} – ${esc(USER)}</b> dans le dossier Drive « semaine de salle » (remplacé s'il existe déjà).`:`Crée le fichier <b>${DAY}.txt</b> : dans le menu de partage, choisissez Drive. Pour un envoi direct, configurez Google Drive dans ⋯ → Réglages.`}</div></div>
   <div class="card"><h2>Récap de la semaine</h2>
     <div class="row"><label class="mute">Du<br><input type="date" id="rfrom" value="${REC.from}"></label><label class="mute">au<br><input type="date" id="rto" value="${REC.to}"></label></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="rcopy" style="flex:1">Copier le récap</button><button class="btn" id="rfile" style="flex:1">Exporter vers Drive</button></div>
@@ -641,10 +668,10 @@ function renderExport(){
   setTimeout(upd,0);
   $("#xday").onchange=e=>{if(e.target.value){DAY=e.target.value;renderExport()}};
   $("#xcopy").onclick=()=>{const t=allText();t?copy(t):toast("Aucun mot ce jour")};
-  $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; direct?driveUpload(DAY,body):shareFile(DAY+".txt",body)};
+  $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; direct?driveUpload(`${DAY} – ${USER}`,()=>dayHTML(DAY)):shareFile(DAY+".txt",body)};
   $("#rfrom").onchange=e=>{REC.from=e.target.value;upd()}; $("#rto").onchange=e=>{REC.to=e.target.value;upd()};
   $("#rcopy").onclick=()=>copy(recapText(REC.from,REC.to));
-  $("#rfile").onclick=()=>{const body=recapText(REC.from,REC.to)+"\n"; direct?driveUpload(`Récap semaine du ${fr(REC.from)} au ${fr(REC.to)}`,body):shareFile(`recap-semaine-${REC.from}-au-${REC.to}.txt`,body)};
+  $("#rfile").onclick=()=>{const body=recapText(REC.from,REC.to)+"\n"; direct?driveUpload(`Récap semaine du ${fr(REC.from)} au ${fr(REC.to)} – ${USER}`,()=>recapHTML(REC.from,REC.to)):shareFile(`recap-semaine-${REC.from}-au-${REC.to}.txt`,body)};
 }
 function motLines(p,day){const t=motText(p,day,false);return t?t.split("\n").map(x=>x.trim()).filter(Boolean):[]}
 function recapText(from,to){
@@ -700,19 +727,52 @@ async function driveFolder(){
   if(!id) id=(await gApi("https://www.googleapis.com/drive/v3/files?fields=id",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:FOLDER,mimeType:"application/vnd.google-apps.folder"})})).id;
   DB.gFolder=id; save(); return id;
 }
-async function driveUpload(name,text){
+async function driveUpload(name,build){
   if(!navigator.onLine) return toast("Pas de réseau : réessayez plus tard");
   try{
     await gAuth();
     toast("Envoi vers Drive…");
+    const content=typeof build==="function"?await build():build; const isHtml=/^<html/.test(content);
     const folder=await driveFolder();
     const ex=await gApi("https://www.googleapis.com/drive/v3/files?fields=files(id)&q="+encodeURIComponent(`name='${qs(name)}' and '${folder}' in parents and trashed=false`));
     const meta=ex.files[0]?{}:{name,parents:[folder],mimeType:"application/vnd.google-apps.document"};
-    const bd="b"+uid(); const body=`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}\r\n--${bd}--`;
+    const bd="b"+uid(); const body=`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: ${isHtml?"text/html":"text/plain"}; charset=UTF-8\r\n\r\n${content}\r\n--${bd}--`;
     const url=ex.files[0]?`https://www.googleapis.com/upload/drive/v3/files/${ex.files[0].id}?uploadType=multipart&fields=id,webViewLink`:"https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink";
     await gApi(url,{method:ex.files[0]?"PATCH":"POST",headers:{"Content-Type":"multipart/related; boundary="+bd},body});
     toast(`Envoyé sur Drive : ${FOLDER} / ${name}`);
   }catch(e){console.error(e);toast("Échec de l'envoi : "+e.message)}
+}
+
+/* ---------- Document Drive (mise en page + liens « Copier ») ---------- */
+const COPY_URL=new URL("copie.html",location.href).href;
+async function packText(t){
+  try{const cs=new CompressionStream("deflate-raw");const w=cs.writable.getWriter();w.write(new TextEncoder().encode(t));w.close();
+    const buf=new Uint8Array(await new Response(cs.readable).arrayBuffer());let b="";buf.forEach(x=>b+=String.fromCharCode(x));
+    return "z"+btoa(b).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+  catch(e){return "t"+encodeURIComponent(t)}
+}
+const SECT_RE=/^(Sur le plan|Imagerie|Rééducation|Autres)/;
+async function dayHTML(day){
+  const ps=DB.patients.filter(p=>(!p.sortie||p.sortie>=day)&&p.mots&&p.mots[day]).sort(byRoom);
+  const dt=new Date(day+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+  const col={todo:"#b3541e",partial:"#8a6500",done:"#2e7d4f"};
+  let h=`<html><head><meta charset="utf-8"></head><body style="font-family:Arial">
+  <p style="font-size:24pt;color:#1f5f8b;margin:0"><b>Mots du ${dt}</b></p>
+  <p style="color:#6b7685;font-size:10pt">Interne : ${esc(USER)} · ${ps.length} patient${ps.length>1?"s":""} · généré le ${new Date().toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"})}</p>`;
+  for(const p of ps){
+    const st=status(p,day); const txt=motText(p,day,false); const link=COPY_URL+"#"+await packText(txt);
+    h+=`<hr><p style="font-size:14pt;color:#1f5f8b;margin-bottom:2pt"><b>Ch. ${esc(p.chambre||"–")} – ${esc(pexp(p))}</b>${p.septique?' <span style="color:#9b2c2c">· septique</span>':""}</p>
+    <p style="margin-top:0"><a href="${esc(link)}" style="color:#1f5f8b"><b>📋 Copier ce mot</b></a> <span style="color:${col[st]}">· ${ST[st].t}</span></p>`;
+    txt.split("\n\n").forEach((blk,bi)=>{const ls=blk.split("\n");
+      h+=`<p style="font-size:10.5pt;margin:4pt 0">`+ls.map((l,i)=>(bi===0&&i<ls.length&&/^J\d/.test(l))?`<b>${esc(l)}</b>`:(i===0&&SECT_RE.test(l))?`<u>${esc(l)}</u>`:esc(l)).join("<br>")+`</p>`});
+  }
+  return h+`</body></html>`;
+}
+function recapHTML(from,to){
+  const t=recapText(from,to).split("\n\n==========\n\n");
+  let h=`<html><head><meta charset="utf-8"></head><body style="font-family:Arial"><p style="font-size:22pt;color:#1f5f8b;margin:0"><b>Récap de la semaine</b></p><p style="color:#6b7685">${t[0].replace(/\n/g," · ")} · par ${esc(USER)}</p>`;
+  t.slice(1).forEach(b=>{const ls=b.split("\n");h+=`<hr><p style="font-size:14pt;color:#1f5f8b;margin-bottom:2pt"><b>${esc(ls[0])}</b></p><p style="font-size:10.5pt">`+ls.slice(1).map(l=>/^(Événements|Missions|Dernier mot)/.test(l)?`<b>${esc(l)}</b>`:esc(l).replace(/^ {2}/,"&nbsp;&nbsp;&nbsp;&nbsp;")).join("<br>")+`</p>`});
+  return h+`</body></html>`;
 }
 
 /* ---------- Démo ---------- */
@@ -735,7 +795,7 @@ document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>go({name:b.da
 /* ---------- Plus ---------- */
 function renderMore(){
   setHeader("Réglages",{name:"list"}); $("#hdr").innerHTML="";
-  app.innerHTML=`<div class="card"><h2>Jour de la visite</h2><input type="date" id="day" value="${DAY}"><div class="mute" style="margin-top:4px">Pour corriger le mot d'un autre jour.</div></div>
+  app.innerHTML=`<div class="card"><h2>Compte</h2><div class="row"><span style="flex:1"><b>${esc(USER)}</b></span><button class="btn sm" id="bwho">Changer de compte</button></div></div><div class="card"><h2>Jour de la visite</h2><input type="date" id="day" value="${DAY}"><div class="mute" style="margin-top:4px">Pour corriger le mot d'un autre jour.</div></div>
   <div class="card"><h2>Sauvegarde</h2><div class="mute">Les données restent uniquement sur ce téléphone. Gardez une sauvegarde de temps en temps.</div>
   <div class="row" style="margin-top:8px"><button class="btn sm" id="bk">Exporter la sauvegarde</button><label class="btn sm">Restaurer<input type="file" id="rs" accept=".json" hidden></label></div></div>
   <div class="card"><h2>Version</h2><div class="row"><span class="mute" style="flex:1">${VERSION}</span><button class="btn sm" id="bupd">Mettre à jour l'appli</button></div><div class="mute" style="margin-top:4px">Vos patients et vos mots sont conservés.</div></div>
@@ -746,6 +806,7 @@ function renderMore(){
   <div class="card"><h2>Patients fictifs (test)</h2><div class="row"><button class="btn sm" id="dmadd">Charger</button><button class="btn sm danger" id="dmdel">Effacer les patients fictifs</button></div></div>
   <div class="card"><h2>Interventions ajoutées</h2>${(DB.custom||[]).length?DB.custom.map((c,i)=>`<div class="row item"><span style="flex:1">${esc(c.label)} <span class="mute">(${c.cat}, ${c.sub})</span></span><button class="btn sm danger" data-rc="${i}">×</button></div>`).join(""):'<div class="mute">Aucune.</div>'}</div>`;
   $("#bupd").onclick=forceUpdate;
+  $("#bwho").onclick=()=>go({name:"who"});
   $("#gcid").onchange=e=>{DB.gClientId=e.target.value.trim()||null;gToken=null;save();toast("Enregistré")};
   $("#gtest").onclick=()=>{if(!DB.gClientId)return toast("Collez d'abord l'identifiant");driveUpload("Test appli mots","Ceci est un test d'envoi depuis l'appli Mots quotidiens.")};
   $("#fulln").onchange=e=>{DB.fullNames=e.target.checked;save()};
@@ -759,7 +820,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-14 v11";
+const VERSION="2026-12-14 v12";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
