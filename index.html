@@ -171,12 +171,22 @@ const PROFILES_KEY="motsq_profiles", CUR_KEY="motsq_current";
 const slug=n=>noAcc0(n).toLowerCase().replace(/[^a-z0-9]+/g,"-");
 function noAcc0(x){return String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"")}
 function profiles(){try{return JSON.parse(localStorage.getItem(PROFILES_KEY))||[]}catch(e){return []}}
-let USER=localStorage.getItem(CUR_KEY)||null;
-function dbKey(){return "motsq_p_"+slug(USER)}
+// Invité (chef, externe) : ouvre le lien « #visite=… » envoyé par l'interne
+const GUEST_KEY="motsq_guest";
+let GUEST=(()=>{
+  const m=location.hash.match(/#visite=([a-f0-9]{14})/);
+  let g=null; try{g=JSON.parse(localStorage.getItem(GUEST_KEY))}catch(e){}
+  if(m){ if(!g||g.code!==m[1]) g={code:m[1],nom:localStorage.getItem("motsq_guestname")||""}; localStorage.setItem(GUEST_KEY,JSON.stringify(g)); history.replaceState(null,"",location.pathname); }
+  return g;
+})();
+let USER=GUEST?(GUEST.nom||null):(localStorage.getItem(CUR_KEY)||null);
+function dbKey(){return GUEST?"motsq_g_"+GUEST.code:"motsq_p_"+slug(USER)}
 function load(){if(!USER) return {patients:[],custom:[]}; try{const d=JSON.parse(localStorage.getItem(dbKey()))||{patients:[],custom:[]}; d.patients=(d.patients||[]).filter(p=>!p.demo); return d}catch(e){return {patients:[],custom:[]}}}
-function save(){if(USER) localStorage.setItem(dbKey(),JSON.stringify(DB))}
+function saveRaw(){if(USER) localStorage.setItem(dbKey(),JSON.stringify(DB))}
+function save(){saveRaw(); scheduleSync()}
 function setUser(name){
   name=name.trim(); if(!name) return;
+  if(GUEST){GUEST.nom=name;localStorage.setItem(GUEST_KEY,JSON.stringify(GUEST));localStorage.setItem("motsq_guestname",name);USER=name;DB=load();go({name:"list"});syncVisit();return}
   const ps=profiles(); if(!ps.some(x=>slug(x)===slug(name))){ps.push(name);localStorage.setItem(PROFILES_KEY,JSON.stringify(ps))}
   const first=!localStorage.getItem("motsq_p_"+slug(name));
   USER=ps.find(x=>slug(x)===slug(name)); localStorage.setItem(CUR_KEY,USER);
@@ -185,7 +195,7 @@ function setUser(name){
 }
 let DB = load();
 if(!DB.gClientId) DB.gClientId=GOOGLE_CLIENT_ID;
-setTimeout(()=>initGoogle&&initGoogle(),1500);
+if(!GUEST) setTimeout(()=>initGoogle&&initGoogle(),1500);
 
 const uid=()=>Math.random().toString(36).slice(2,10);
 const pad=n=>String(n).padStart(2,"0");
@@ -213,8 +223,14 @@ function getMot(p, day, create){
   p.mots=p.mots||{};
   Object.values(p.mots).forEach(m=>{m.sel=m.sel||{};m.f=m.f||{};m.sf=m.sf||{};Object.keys(m.sel).forEach(id=>{if(!ITEM[id]||ITEM[id].v[m.sel[id]]===undefined)delete m.sel[id]})}); // anciennes versions
   if(p.mots[day]||!create) return p.mots[day];
-  const prev=Object.keys(p.mots).filter(d=>d<day).sort().pop();
-  let m = prev? JSON.parse(JSON.stringify(p.mots[prev])) : {sel:{},f:{},sf:{},free:""};
+  const m=baseMot(p,day); p.mots[day]=m; noteCreated(p); save(); return m;
+}
+// Mot de départ du jour : copie du dernier mot (ou, pour un invité, celle envoyée par l'interne)
+function baseMot(p,day){
+  const mots=p.mots||{};
+  const prev=Object.keys(mots).filter(d=>d<day).sort().pop();
+  let m = prev? JSON.parse(JSON.stringify(mots[prev])) : p.base? JSON.parse(JSON.stringify(p.base)) : {sel:{},f:{},sf:{},free:""};
+  m.sel=m.sel||{};m.f=m.f||{};m.sf=m.sf||{}; delete m.t; delete m.by;
   if(prev){ // décalage automatique « pansement refait »
     const gap=dayDiff(prev,day);
     const opts=["aujourd'hui","hier","avant-hier"];
@@ -227,7 +243,7 @@ function getMot(p, day, create){
     delete m.status; // chaque jour, le mot repart « à faire »
     m.copiedFrom=prev;
   }
-  p.mots[day]=m; save(); return m;
+  return m;
 }
 function tokens(tpl){const r=[];tpl.replace(/\{(\w):?([^}]*)\}|\{e\}/g,(all,k,a,off)=>{r.push({all,k:k||"e",a,off});});return r;}
 function fieldKey(t,i){return t.k+i+":"+(t.k==="c"?"":t.a.split("=")[0])}
@@ -287,6 +303,13 @@ function setHeader(title,backTo){$("#title").textContent=title;const b=$("#back"
 const TABS=["list","missions","export"];
 function renderWho(){
   setHeader("Mots quotidiens"); $("#hdr").innerHTML="";
+  if(GUEST){
+    app.innerHTML=`<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:40px">👥</div><h2 style="text-transform:none;font-size:20px;letter-spacing:0">Visite partagée</h2>
+      <div class="mute">L'interne vous a invité à remplir les mots des patients de la visite du jour.</div></div>
+      <div class="card"><div class="il">Votre prénom</div><div class="row"><input id="uname" placeholder="Prénom" style="flex:1" autocapitalize="words" value="${esc(GUEST.nom||"")}"><button class="btn pri" id="uok">OK</button></div></div>`;
+    $("#uok").onclick=()=>setUser($("#uname").value); $("#uname").onkeydown=e=>{if(e.key==="Enter")setUser(e.target.value)};
+    return;
+  }
   const ps=profiles();
   app.innerHTML=`<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:40px">👋</div><h2 style="text-transform:none;font-size:20px;letter-spacing:0">Qui fait la visite ?</h2>
     <div class="mute">Chaque interne a son propre compte sur ce téléphone : ses patients, ses mots, ses missions.</div></div>
@@ -297,7 +320,8 @@ function renderWho(){
 }
 function render(){
   if(!USER&&view.name!=="who") view={name:"who"};
-  const tabbed=TABS.includes(view.name);
+  if(GUEST&&USER&&!["list","patient"].includes(view.name)) view={name:"list"}; // l'invité ne voit que la liste et les mots
+  const tabbed=TABS.includes(view.name)&&!GUEST;
   document.body.classList.toggle("withtabs",tabbed);
   $("#tabs").style.display=tabbed?"flex":"none";
   bar.classList.toggle("up",tabbed);
@@ -321,19 +345,21 @@ let FILTER="all", SEARCH="";
 const byRoom=(a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true});
 function renderList(){
   setHeader(`${USER} · ${frFull(DAY).slice(0,5)}`);
-  $("#hdr").innerHTML=`<button id="bmore">⋯</button>`; $("#bmore").onclick=()=>go({name:"more"});
+  if(GUEST){ $("#hdr").innerHTML=`<button id="bquit">Quitter</button>`; $("#bquit").onclick=quitGuest; if(DB.vis&&DB.vis.fini) return renderGuestEnd(); }
+  else { $("#hdr").innerHTML=`<button id="bmore">⋯</button>`; $("#bmore").onclick=()=>go({name:"more"}); }
   const all=active().sort(byRoom);
   const cnt={todo:0,partial:0,done:0}; all.forEach(p=>cnt[status(p,DAY)]++);
   const nMis=all.reduce((n,p)=>n+(p.missions||[]).filter(m=>!m.done).length,0);
   const q=noAcc(SEARCH).toLowerCase();
   const ps=all.filter(p=>(FILTER==="all"||status(p,DAY)===FILTER)&&(!q||noAcc(p.chambre+" "+pname(p)).toLowerCase().includes(q)));
-  let h=`<div class="row" style="margin-bottom:8px"><button class="btn" id="bscan" style="flex:2">📷 Photos du plan</button><button class="btn" id="badd" style="flex:1">+ Patient</button></div>`;
+  let h=GUEST?`<div class="card" id="sharebox" style="padding:10px 12px">${shareBoxHTML()}</div>`:`<div class="row" style="margin-bottom:8px"><button class="btn" id="bscan" style="flex:2">📷 Photos du plan</button><button class="btn" id="badd" style="flex:1">+ Patient</button></div>
+    <div class="card" id="sharebox" style="padding:10px 12px">${shareBoxHTML()}</div>`;
   if(all.length){
     h+=`<div class="stats">${[["all","Tous",all.length,""],["todo","À faire",cnt.todo,"b-todo"],["partial","À compléter",cnt.partial,"b-part"],["done","Finis",cnt.done,"b-ok"]].map(([k,t,n,c])=>`<button class="stat ${c}${FILTER===k?" sel":""}" data-f="${k}"><b>${n}</b>${t}</button>`).join("")}</div>
     <div class="prog"><i class="b-ok" style="width:${100*cnt.done/all.length}%"></i><i class="b-part" style="width:${100*cnt.partial/all.length}%"></i></div>
     <input id="search" type="search" placeholder="Rechercher (chambre, nom)…" value="${esc(SEARCH)}" style="width:100%;margin-bottom:8px">`;
   }
-  if(!all.length) h+=`<div class="empty">Aucun patient.<br>Prenez en photo le plan du service<br>ou ajoutez-les avec « + Patient ».</div>`;
+  if(!all.length) h+=GUEST?`<div class="empty">${DB.vis&&DB.vis.since?"Aucun patient dans cette visite.":"Chargement de la visite…"}</div>`:`<div class="empty">Aucun patient.<br>Prenez en photo le plan du service<br>ou ajoutez-les avec « + Patient ».</div>`;
   else if(!ps.length) h+=`<div class="empty">Aucun patient dans ce filtre.</div>`;
   h+=`<div class="plist">`;
   ps.forEach(p=>{
@@ -341,13 +367,15 @@ function renderList(){
     const o=(p.ops||[])[p.ops.length-1];
     const mis=(p.missions||[]).filter(m=>!m.done).length;
     h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${!p.nom?' <span class="mute">(nom à compléter)</span>':""}${p.sortie?' <span class="badge b-mis">sortie</span>':""}${p.septique?' <span class="badge b-sep">sept.</span>':""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
-      <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:"Intervention à renseigner"}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
+      <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:"Intervention à renseigner"}${p.mots&&p.mots[DAY]&&p.mots[DAY].by&&p.mots[DAY].by!==USER?` · <i>par ${esc(p.mots[DAY].by)}</i>`:""}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
   });
   h+=`</div>`;
   app.innerHTML=h;
   app.querySelectorAll(".prow").forEach(e=>e.onclick=()=>go({name:"patient",id:e.dataset.id}));
   app.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{FILTER=b.dataset.f;renderList()});
   if($("#search")) $("#search").oninput=e=>{SEARCH=e.target.value;const pos=e.target.selectionStart;renderList();const n=$("#search");n.focus();n.setSelectionRange(pos,pos)};
+  bindShareBox();
+  if(GUEST) return;
   $("#bscan").onclick=()=>go({name:"scan"}); $("#badd").onclick=()=>go({name:"edit"});
   if(all.length){const nM=all.filter(p=>p.mots&&p.mots[DAY]).length; bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots du jour (${nM})</button>`;
   $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot commencé aujourd'hui"); copy(t)};}
@@ -374,7 +402,7 @@ function renderPatient(p){
   if(!p) return go({name:"list"});
   if(STEP.pid!==p.id) STEP={pid:p.id,i:0};
   setHeader(`${p.chambre?p.chambre+" · ":""}${pname(p)}`,{name:"list"});
-  $("#hdr").innerHTML=`<button id="bed">Fiche</button>`; $("#bed").onclick=()=>go({name:"edit",id:p.id});
+  if(GUEST) $("#hdr").innerHTML=""; else {$("#hdr").innerHTML=`<button id="bed">Fiche</button>`; $("#bed").onclick=()=>go({name:"edit",id:p.id});}
   const m=getMot(p,DAY,true);
   const steps=[...SECTIONS.map(s=>({k:s.id,t:SHORT[s.id],s})),{k:"infos",t:"Infos +"},{k:"mis",t:"Missions"},{k:"prev",t:"Aperçu"}];
   if(STEP.i>=steps.length) STEP.i=0;
@@ -727,7 +755,7 @@ function renderExport(){
   app.innerHTML=`<div class="card"><h2>Mots du jour</h2>
     <div class="row"><input type="date" id="xday" value="${DAY}"><span class="mute">${nDone} mot${nDone>1?"s":""}</span></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="xcopy" style="flex:1">Copier</button><button class="btn" id="xfile" style="flex:1">Exporter vers Drive</button></div>
-    <div class="mute" style="margin-top:6px">${direct?`Envoie le document <b>${DAY} – ${esc(USER)}</b> dans le dossier Drive « Semaine de salle » (remplacé s'il existe déjà).`:`Crée le fichier <b>${DAY}.txt</b> : dans le menu de partage, choisissez Drive. Pour un envoi direct, configurez Google Drive dans ⋯ → Réglages.`}</div></div>
+    <div class="mute" style="margin-top:6px">${direct?`Envoie le document <b>${DAY}</b> dans le dossier Drive « Semaine de salle ». Un seul document par jour : il est mis à jour à chaque envoi et réunit les mots de chaque interne.`:`Crée le fichier <b>${DAY}.txt</b> : dans le menu de partage, choisissez Drive. Pour un envoi direct, configurez Google Drive dans ⋯ → Réglages.`}</div></div>
   <div class="card"><h2>Récap de la semaine</h2>
     <div class="row"><label class="mute">Du<br><input type="date" id="rfrom" value="${REC.from}"></label><label class="mute">au<br><input type="date" id="rto" value="${REC.to}"></label></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="rcopy" style="flex:1">Copier le récap</button><button class="btn" id="rfile" style="flex:1">Exporter vers Drive</button></div>
@@ -736,10 +764,10 @@ function renderExport(){
   setTimeout(upd,0);
   $("#xday").onchange=e=>{if(e.target.value){DAY=e.target.value;renderExport()}};
   $("#xcopy").onclick=()=>{const t=allText();t?copy(t):toast("Aucun mot ce jour")};
-  $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; sendDrive(`${DAY} – ${USER}`,()=>dayHTML(DAY),DAY+".txt",body)};
+  $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; sendDrive(DAY,()=>dayHTML(DAY),DAY+".txt",body)};
   $("#rfrom").onchange=e=>{REC.from=e.target.value;upd()}; $("#rto").onchange=e=>{REC.to=e.target.value;upd()};
   $("#rcopy").onclick=()=>copy(recapText(REC.from,REC.to));
-  $("#rfile").onclick=()=>{const body=recapText(REC.from,REC.to)+"\n"; sendDrive(`Récap semaine du ${fr(REC.from)} au ${fr(REC.to)} – ${USER}`,()=>recapHTML(REC.from,REC.to),`recap-semaine-${REC.from}-au-${REC.to}.txt`,body)};
+  $("#rfile").onclick=()=>{const body=recapText(REC.from,REC.to)+"\n"; sendDrive(`Récap semaine du ${fr(REC.from)} au ${fr(REC.to)} – ${USER}`,()=>recapHTML(REC.from,REC.to),`recap-semaine-${REC.from}-au-${REC.to}.txt`,body,true)};
 }
 function motLines(p,day){const t=motText(p,day,false);return t?t.split("\n").map(x=>x.trim()).filter(Boolean):[]}
 function recapText(from,to){
@@ -821,18 +849,151 @@ function team(){try{return JSON.parse(localStorage.getItem(TEAM_KEY))||DEFAULT_T
 function setTeam(t){if(t&&t.url)localStorage.setItem(TEAM_KEY,JSON.stringify({url:t.url.trim(),cle:(t.cle||"").trim()}));else localStorage.removeItem(TEAM_KEY)}
 function inviteLink(){const t=team();return location.origin+location.pathname+"#equipe="+btoa(unescape(encodeURIComponent(JSON.stringify(t))))}
 (function readInvite(){const m=location.hash.match(/#equipe=(.+)/);if(!m)return;try{setTeam(JSON.parse(decodeURIComponent(escape(atob(m[1])))));history.replaceState(null,"",location.pathname);setTimeout(()=>toast("Drive de l'équipe configuré"),800)}catch(e){}})();
-async function teamUpload(name,build){
+async function postTeam(body){
+  const t=team(); if(!t) throw new Error("script Google non configuré");
+  const post=u=>fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body)}).then(r=>r.json());
+  try{return await post(t.url)}catch(e){if(!t.alt)throw e; const j=await post(t.alt); if(j.ok) setTeam({url:t.alt,cle:t.cle}); return j}
+}
+async function teamUpload(name,build,libre){
   const t=team(); if(!navigator.onLine) return toast("Pas de réseau : réessayez plus tard");
   try{toast("Envoi vers Drive…");const html=typeof build==="function"?await build():build;
-    const post=u=>fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({cle:t.cle,nom:name,html,jour:DAY})}).then(r=>r.json());
-    let j; try{j=await post(t.url)}catch(e){if(!t.alt)throw e; j=await post(t.alt); if(j.ok){setTeam({url:t.alt,cle:t.cle})}} if(!j.ok) throw new Error(j.erreur||"refusé"); toast(`Envoyé : Semaine de salle / ${name}`);
+    const body={cle:t.cle,nom:name,html,jour:DAY,auteur:USER,action:libre?"fichier":"doc"};
+    const k=html.indexOf("<!--corps-->"); if(!libre&&k>0){body.titre=html.slice(html.indexOf(">",html.indexOf("<body"))+1,k);body.corps=html.slice(k+12,html.lastIndexOf("</body>"))}
+    const j=await postTeam(body); if(!j.ok) throw new Error(j.erreur||"refusé"); toast(`Envoyé : Semaine de salle / ${j.nom||name}`);
   }catch(e){console.error(e);toast("Échec de l'envoi : "+e.message)}
 }
-function sendDrive(name,build,fallbackName,fallbackText){
-  if(team()) return teamUpload(name,build);
+function sendDrive(name,build,fallbackName,fallbackText,libre){
+  if(team()) return teamUpload(name,build,libre);
   if(DB.gClientId) return driveUpload(name,build);
   return shareFile(fallbackName,fallbackText);
 }
+
+/* ---------- Visite partagée : l'interne invite un chef ou un externe ---------- */
+// Chaque patient a deux « fiches » synchronisées : le mot du jour (m) et les missions (x).
+// La modification la plus récente l'emporte. L'invité ne voit jamais le Drive : il passe par le code du lien.
+var SYNC={busy:false,again:false,timer:null,at:0,err:""};
+function curVisit(){if(GUEST) return DB.vis||(DB.vis={since:0,sent:{}}); return DB.visite&&DB.visite.jour===DAY&&DB.visite.jour===today()?DB.visite:null}
+function visitLink(){return location.origin+location.pathname+"#visite="+DB.visite.code}
+function recOf(p,k){
+  if(k==="x") return p.missions||[];
+  const m=p.mots&&p.mots[DAY]; if(!m) return null;
+  const c=JSON.parse(JSON.stringify(m)); delete c.t; delete c.by; return {mot:c,sep:!!p.septique};
+}
+function noteCreated(p){ // un mot simplement ouvert (copie de la veille) n'est pas une modification
+  let V=null; try{V=curVisit()}catch(e){} if(!V) return;
+  const S=V.sent[p.id]=V.sent[p.id]||{}; if(!S.m) S.m=JSON.stringify(recOf(p,"m"));
+}
+function metaOf(){
+  return active().map(p=>({id:p.id,chambre:p.chambre,nom:p.nom,prenom:p.prenom,ini:p.ini,sexe:p.sexe,septique:!!p.septique,ops:p.ops||[],base:baseMot(p,DAY)}));
+}
+function dirtyRecs(V){
+  const out=[], now=Date.now();
+  DB.patients.forEach(p=>["m","x"].forEach(k=>{
+    const v=recOf(p,k); if(v===null) return;
+    const str=JSON.stringify(v), S=V.sent[p.id]=V.sent[p.id]||{};
+    if(S[k]===str) return;
+    if(k==="x"&&S[k]===undefined&&str==="[]"){S[k]=str;return}
+    out.push({pid:p.id,k,v,t:now,by:USER,_s:str});
+  }));
+  return out;
+}
+function applyRecs(V,recs){
+  const ch=new Set(), tomorrow=iso(new Date(new Date(DAY+"T12:00:00").getTime()+864e5));
+  (recs||[]).forEach(r=>{
+    const p=DB.patients.find(x=>x.id===r.pid); if(!p) return;
+    const S=V.sent[p.id]=V.sent[p.id]||{};
+    if((S[r.k+"t"]||0)>=r.t) return;
+    if(r.k==="m"){
+      p.mots=p.mots||{}; p.mots[DAY]={...r.v.mot,t:r.t,by:r.by}; p.septique=!!r.v.sep;
+      const so=ITEM.sortie; if(p.mots[DAY].sel&&p.mots[DAY].sel.sortie===so.exit) p.sortie=tomorrow; else if(p.sortie===tomorrow) delete p.sortie;
+    } else p.missions=r.v||[];
+    S[r.k]=JSON.stringify(recOf(p,r.k)); S[r.k+"t"]=r.t; if(r.by!==USER) ch.add(p.id);
+  });
+  return ch;
+}
+function applyMeta(meta){
+  DB.patients=meta.map(mp=>{const o=DB.patients.find(x=>x.id===mp.id); return {...mp,mots:o?o.mots:{},missions:o?o.missions:[],septique:o&&o.mots&&o.mots[DAY]?o.septique:mp.septique}});
+}
+function scheduleSync(ms){
+  try{if(!USER||!curVisit()) return}catch(e){return}
+  clearTimeout(SYNC.timer); SYNC.timer=setTimeout(syncVisit,ms===undefined?1500:ms);
+}
+async function syncVisit(){
+  const V=USER&&curVisit(); if(!V||V.fini) return;
+  if(SYNC.busy){SYNC.again=true;return}
+  if(!navigator.onLine){SYNC.err="hors ligne";return paintShare()}
+  SYNC.busy=true; paintShare();
+  try{
+    const recs=dirtyRecs(V), clean=recs.map(({_s,...r})=>r);
+    let body, mh;
+    if(GUEST) body={action:"invite",code:GUEST.code,auteur:USER,since:V.since,recs:clean};
+    else{ const meta=metaOf(); mh=JSON.stringify(meta);
+      body={action:"visite",cle:team().cle,jour:DAY,interne:USER,code:V.code,since:V.since,recs:clean}; if(mh!==V.metaH) body.meta=meta; }
+    const j=await postTeam(body);
+    if(!j.ok){ if(GUEST&&j.fini){V.fini=j.erreur;saveRaw();render()} throw new Error(j.erreur||"refusé") }
+    recs.forEach(r=>{const S=V.sent[r.pid];S[r.k]=r._s;S[r.k+"t"]=r.t});
+    if(!GUEST){
+      if(body.meta) V.metaH=mh;
+      if(V.code&&j.nouvelle){V.code=j.code;V.since=0;V.sent={};V.metaH=null;saveRaw();SYNC.busy=false;return syncVisit()} // visite recréée : on renvoie tout
+      V.code=j.code;
+    } else { if(j.meta) applyMeta(j.meta); V.interne=j.interne; }
+    const ch=applyRecs(V,j.recs); V.since=j.rev; saveRaw();
+    SYNC.at=Date.now(); SYNC.err="";
+    if(j.meta||ch.size) refreshAfterSync(ch);
+  }catch(e){console.error(e);SYNC.err=e.message||"erreur"}
+  SYNC.busy=false; paintShare();
+  if(SYNC.again){SYNC.again=false;scheduleSync(300)}
+}
+function refreshAfterSync(ch){
+  const a=document.activeElement; if(a&&/INPUT|TEXTAREA/.test(a.tagName)) return; // on ne coupe pas une saisie
+  if(view.name==="list"){const y=window.scrollY;renderList();window.scrollTo(0,y)}
+  else if(view.name==="patient"&&ch.has(view.id)){const p=DB.patients.find(x=>x.id===view.id);const y=window.scrollY;renderPatient(p);window.scrollTo(0,y);toast("Mot mis à jour par "+(p.mots[DAY].by||"un autre"))}
+  else if(view.name==="missions") renderMissions();
+}
+setInterval(()=>{if(document.visibilityState==="visible"&&!SYNC.busy)syncVisit()},20000);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")syncVisit()});
+window.addEventListener("online",()=>syncVisit());
+function hm(t){const d=new Date(t);return pad(d.getHours())+":"+pad(d.getMinutes())}
+function syncLine(){return SYNC.busy?"synchronisation…":SYNC.err?`⚠️ pas synchronisé (${esc(SYNC.err)})`:SYNC.at?`✓ synchronisé à ${hm(SYNC.at)}`:""}
+function shareBoxHTML(){
+  if(GUEST) return `<div class="row"><span style="flex:1"><b>👥 Visite${DB.vis&&DB.vis.interne?" de "+esc(DB.vis.interne):""}</b><br><span class="mute" id="syncl">${syncLine()}</span></span><button class="btn sm" id="bsync">↻</button></div>`;
+  const V=curVisit();
+  if(!V||!V.code) return `<button class="btn" id="bshare" style="width:100%">👥 Partager la visite du jour</button><div class="mute" style="margin-top:4px">Un lien pour le chef ou l'externe : ils remplissent les mots, sans accès au Drive.</div>`;
+  return `<div class="row"><span style="flex:1"><b>👥 Visite partagée</b><br><span class="mute" id="syncl">${syncLine()}</span></span><button class="btn sm" id="bsync">↻</button></div>
+    <div class="row" style="margin-top:6px"><button class="btn sm pri" id="bslink" style="flex:1">Envoyer le lien</button><button class="btn sm danger" id="bsstop">Arrêter</button></div>`;
+}
+function paintShare(){const b=$("#sharebox"); if(b&&view.name==="list"){b.innerHTML=shareBoxHTML();bindShareBox()}}
+function bindShareBox(){
+  if($("#bsync")) $("#bsync").onclick=()=>syncVisit();
+  if($("#bshare")) $("#bshare").onclick=async()=>{
+    if(!navigator.onLine) return toast("Pas de réseau");
+    if(DAY!==today()) return toast("On ne peut partager que la visite d'aujourd'hui");
+    DB.visite={jour:DAY,code:null,since:0,sent:{},metaH:null}; saveRaw(); toast("Création du lien…");
+    await syncVisit(); if(DB.visite&&DB.visite.code) sendVisitLink(); else {DB.visite=null;saveRaw();paintShare();toast("Échec : "+SYNC.err)}
+  };
+  if($("#bslink")) $("#bslink").onclick=sendVisitLink;
+  if($("#bsstop")) $("#bsstop").onclick=async()=>{
+    if(!confirm("Arrêter le partage ? Le lien ne marchera plus. Les mots déjà reçus restent sur votre téléphone.")) return;
+    await syncVisit(); try{await postTeam({action:"stop",cle:team().cle,code:DB.visite.code})}catch(e){}
+    DB.visite=null; saveRaw(); renderList(); toast("Partage arrêté");
+  };
+}
+async function sendVisitLink(){
+  const url=visitLink(), text=`Visite du ${frFull(DAY)} : remplis les mots des patients ici (lien valable aujourd'hui seulement)`;
+  if(navigator.share){try{await navigator.share({title:"Visite du jour",text,url});return}catch(e){if(e.name==="AbortError")return}}
+  copy(url); toast("Lien copié : envoyez-le au chef ou à l'externe");
+}
+function quitGuest(){
+  if(!confirm("Quitter la visite partagée ? Les mots déjà envoyés restent chez l'interne.")) return;
+  localStorage.removeItem(dbKey()); localStorage.removeItem(GUEST_KEY); location.replace(location.pathname);
+}
+function renderGuestEnd(){
+  app.innerHTML=`<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:40px">✅</div><h2 style="text-transform:none;font-size:20px;letter-spacing:0">Visite terminée</h2>
+    <div class="mute">${esc(DB.vis.fini)}.<br>Merci ! Pour une nouvelle visite, demandez un nouveau lien à l'interne.</div><br><button class="btn pri" id="bq2">Fermer</button></div>`;
+  $("#bq2").onclick=()=>{localStorage.removeItem(dbKey());localStorage.removeItem(GUEST_KEY);location.replace(location.pathname)};
+  bar.innerHTML="";
+}
+if(GUEST&&USER) setTimeout(syncVisit,300); else setTimeout(()=>{if(curVisit())syncVisit()},2000);
 
 /* ---------- Document Drive (mise en page + liens « Copier ») ---------- */
 const COPY_URL=new URL("copie.html",location.href).href;
@@ -848,7 +1009,7 @@ async function dayHTML(day){
   const dt=new Date(day+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
   const col={todo:"#b3541e",partial:"#8a6500",done:"#2e7d4f"};
   let h=`<html><head><meta charset="utf-8"></head><body style="font-family:Arial">
-  <p style="font-size:24pt;color:#1f5f8b;margin:0"><b>Mots du ${dt}</b></p>
+  <p style="font-size:24pt;color:#1f5f8b;margin:0"><b>Mots du ${dt}</b></p><!--corps-->
   <p style="color:#6b7685;font-size:10pt">Interne : ${esc(USER)} · ${ps.length} patient${ps.length>1?"s":""} · généré le ${new Date().toLocaleString("fr-FR",{dateStyle:"short",timeStyle:"short"})}</p>`;
   for(const p of ps){
     const st=status(p,day); const txt=motText(p,day,false); const link=COPY_URL+"#"+await packText(txt);
@@ -901,7 +1062,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-15 v18";
+const VERSION="2026-12-15 v19";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
