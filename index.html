@@ -173,7 +173,7 @@ function noAcc0(x){return String(x||"").normalize("NFD").replace(/[\u0300-\u036f
 function profiles(){try{return JSON.parse(localStorage.getItem(PROFILES_KEY))||[]}catch(e){return []}}
 let USER=localStorage.getItem(CUR_KEY)||null;
 function dbKey(){return "motsq_p_"+slug(USER)}
-function load(){if(!USER) return {patients:[],custom:[]}; try{return JSON.parse(localStorage.getItem(dbKey()))||{patients:[],custom:[]}}catch(e){return {patients:[],custom:[]}}}
+function load(){if(!USER) return {patients:[],custom:[]}; try{const d=JSON.parse(localStorage.getItem(dbKey()))||{patients:[],custom:[]}; d.patients=(d.patients||[]).filter(p=>!p.demo); return d}catch(e){return {patients:[],custom:[]}}}
 function save(){if(USER) localStorage.setItem(dbKey(),JSON.stringify(DB))}
 function setUser(name){
   name=name.trim(); if(!name) return;
@@ -333,7 +333,7 @@ function renderList(){
     <div class="prog"><i class="b-ok" style="width:${100*cnt.done/all.length}%"></i><i class="b-part" style="width:${100*cnt.partial/all.length}%"></i></div>
     <input id="search" type="search" placeholder="Rechercher (chambre, nom)…" value="${esc(SEARCH)}" style="width:100%;margin-bottom:8px">`;
   }
-  if(!all.length) h+=`<div class="empty">Aucun patient.<br>Prenez en photo le plan du service, ajoutez-les avec « + Patient »,<br>ou testez avec des patients fictifs.<br><br><button class="btn" id="bdemo">Charger des patients fictifs</button></div>`;
+  if(!all.length) h+=`<div class="empty">Aucun patient.<br>Prenez en photo le plan du service<br>ou ajoutez-les avec « + Patient ».</div>`;
   else if(!ps.length) h+=`<div class="empty">Aucun patient dans ce filtre.</div>`;
   h+=`<div class="plist">`;
   ps.forEach(p=>{
@@ -348,7 +348,7 @@ function renderList(){
   app.querySelectorAll(".prow").forEach(e=>e.onclick=()=>go({name:"patient",id:e.dataset.id}));
   app.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{FILTER=b.dataset.f;renderList()});
   if($("#search")) $("#search").oninput=e=>{SEARCH=e.target.value;const pos=e.target.selectionStart;renderList();const n=$("#search");n.focus();n.setSelectionRange(pos,pos)};
-  $("#bscan").onclick=()=>go({name:"scan"}); if($("#bdemo")) $("#bdemo").onclick=loadDemo; $("#badd").onclick=()=>go({name:"edit"});
+  $("#bscan").onclick=()=>go({name:"scan"}); $("#badd").onclick=()=>go({name:"edit"});
   if(all.length){const nM=all.filter(p=>p.mots&&p.mots[DAY]).length; bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots du jour (${nM})</button>`;
   $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot commencé aujourd'hui"); copy(t)};}
   const tb=document.querySelector('#tabs [data-tab="missions"]'); tb.innerHTML=`<b>✅</b>Missions du jour${nMis?` (${nMis})`:""}`;
@@ -541,7 +541,7 @@ function renderEdit(p){
 
 
 /* ---------- Photos du plan (lecture sur le téléphone, rien n'est envoyé) ---------- */
-let SCAN={rows:[],raw:[],busy:false}; let DEMO_SCAN=false;
+let SCAN={rows:[],raw:[],busy:false};
 let ocrWorker=null;
 function loadScript(src){return new Promise((ok,ko)=>{if(window.Tesseract)return ok();const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 async function getWorker(progress){
@@ -553,10 +553,11 @@ async function getWorker(progress){
 }
 function loadImg(file){return new Promise((ok,ko)=>{const img=new Image();img.onload=()=>ok(img);img.onerror=ko;img.src=URL.createObjectURL(file)})}
 // Canal vert + contraste : le texte rose et le texte bleu deviennent sombres sur fond clair
-function prepCrop(img,x0,x1,targetW){
-  const sw=Math.round(img.width*(x1-x0)), sx=Math.round(img.width*x0);
-  const sc=Math.min(3,targetW/sw); const c=document.createElement("canvas"); c.width=Math.round(sw*sc); c.height=Math.round(img.height*sc);
-  const x=c.getContext("2d"); x.imageSmoothingQuality="high"; x.drawImage(img,sx,0,sw,img.height,0,0,c.width,c.height);
+function prepCrop(img,x0,x1,targetW,y0=0,y1=1){
+  const sw=Math.round(img.width*(x1-x0)), sx=Math.round(img.width*x0), sy=Math.round(img.height*y0), sh=Math.round(img.height*(y1-y0));
+  // iPhone : une image de plus de ~16 millions de pixels ne se dessine pas, on reste sous 10 millions
+  const sc=Math.min(3,targetW/sw,Math.sqrt(10e6/(sw*sh))); const c=document.createElement("canvas"); c.width=Math.round(sw*sc); c.height=Math.round(sh*sc);
+  const x=c.getContext("2d",{willReadFrequently:true}); x.imageSmoothingQuality="high"; x.drawImage(img,sx,sy,sw,sh,0,0,c.width,c.height);
   const d=x.getImageData(0,0,c.width,c.height), a=d.data, h=new Uint32Array(256);
   for(let i=0;i<a.length;i+=4) h[a[i+1]]++;
   const n=a.length/4; let lo=0,hi=255,acc=0; for(let v=0;v<256;v++){acc+=h[v];if(acc>n*0.02){lo=v;break}} acc=0; for(let v=255;v>=0;v--){acc+=h[v];if(acc>n*0.02){hi=v;break}}
@@ -567,14 +568,14 @@ function prepCrop(img,x0,x1,targetW){
 function prepImage(file,target){return new Promise(ok=>{const img=new Image();img.onload=()=>{const sc=Math.min(3,target/Math.max(img.width,img.height));const c=document.createElement("canvas");c.width=Math.round(img.width*sc);c.height=Math.round(img.height*sc);const x=c.getContext("2d");x.imageSmoothingQuality="high";x.filter="grayscale(1)";x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c)};img.src=URL.createObjectURL(file)})}
 const NOT_NAME=/^(CH|CHAMBRE|LIT|PORTE|DR|PR|MME|MR|M|MLLE|NEE|NÉE|EPOUSE|ÉPOUSE|ANS|PTH|PTG|SSR|ATB|J\d+)$/i;
 // Format du logiciel hospitalier : « ♂ 06012  123456789  DUPONT, JEAN (60A) » (exemple fictif ; parfois deux colonnes sur une ligne)
-const PLAN_RE=/(?:^|\s)(\S{0,2})\s*\b(0?\d{4})\b[^A-Za-zÀ-ÿ\n]{0,40}?([A-ZÀ-Ý][A-ZÀ-Ý'’\- ]+?)\s*[,;.]\s*([A-ZÀ-Ý][A-ZÀ-Ý'’\- ]*?)\s*\(/g;
+const PLAN_RE=/(?:^|\s)(\S{0,2})\s*\b(0?\d{4})\b[^A-Za-zÀ-ÿ\n]{0,40}?([A-ZÀ-Ý][A-ZÀ-Ý'’\- ]+?)\s*[,;.]\s*([A-ZÀ-Ý][A-ZÀ-Ý'’\- ]*?)(?:\s*\(|\s{2,}|\s*[;%|]|\s*$)/g;
 function litToRoom(l){return /^0\d{4}$/.test(l)?String(parseInt(l,10)%1000):l.replace(/^0+/,"")}
 function parsePlan(text){
   const out=[];
   text.split(/\n/).forEach(line=>{
     for(const m of line.matchAll(PLAN_RE)){
       const sx=/^[Q9]/.test(m[1])?"F":/^[dG]/.test(m[1])?"M":"";
-      out.push({ch:litToRoom(m[2]),name:(m[3].trim()+" "+cap(m[4].trim())).trim(),sexe:sx,line:m[0].trim()});
+      out.push({ch:litToRoom(m[2]),lit:m[2],name:(m[3].trim()+" "+cap(m[4].trim())).trim(),sexe:sx,line:m[0].trim()});
     }
   });
   return out;
@@ -598,6 +599,52 @@ function parseLines(text){
     out.push({ch,name:(nomStr+" "+(pre&&pre!==pre.toUpperCase()?cap(pre):"")).trim(),line:l});
   });
   return out;
+}
+// Plusieurs lectures (colonnes séparées à deux tailles + image entière), puis vote : un patient vu dans une seule lecture est gardé,
+// la chambre retenue est la plus fréquente parmi les numéros de lit valides.
+const PLAN_PASSES=[{psm:"6",parts:[[0,0.53],[0.47,1]],W:2000},{psm:"6",parts:[[0,0.53],[0.47,1]],W:1500},{psm:"3",parts:[[0,1]],W:2400},{psm:"6",parts:[[0,0.53,0,0.55],[0,0.53,0.45,1],[0.47,1,0,0.55],[0.47,1,0.45,1]],W:2500}];
+async function readPlan(img,w,say){
+  const cands=[], texts=[]; let k=0; const n=PLAN_PASSES.reduce((s,p)=>s+p.parts.length,0);
+  for(let pi=0;pi<PLAN_PASSES.length;pi++){
+    const P=PLAN_PASSES[pi]; await w.setParameters({tessedit_pageseg_mode:P.psm});
+    for(const [a,b,y0,y1] of P.parts){
+      say&&say(++k,n);
+      const c=prepCrop(img,a,b,P.W,y0,y1); const {data}=await w.recognize(c); c.width=c.height=0;
+      texts.push(data.text); parsePlan(data.text).forEach(r=>cands.push({...r,pass:pi}));
+    }
+    // les deux premières lectures suffisent si elles sont d'accord
+    if(pi===1&&!window.PLAN_FULL){const r1=consolidate(cands.filter(c=>c.pass===0)),r2=consolidate(cands.filter(c=>c.pass===1)),all=consolidate(cands);
+      if(r1.length>=3&&r1.length===all.length&&r2.length===all.length&&all.every(r=>r.votes>=2&&r.ch)) break;}
+  }
+  await w.setParameters({tessedit_pageseg_mode:"3"});
+  let rows=consolidate(cands);
+  if(rows.length<3){ // plan d'un autre format : ancienne lecture ligne à ligne
+    let best={rows:[],text:""};
+    for(const t of [2000,3000]){const c=prepCrop(img,0,1,t);const {data}=await w.recognize(c);c.width=c.height=0;const r=parseLines(data.text);if(r.length>best.rows.length)best={rows:r,text:data.text}}
+    if(best.rows.length>rows.length) return {rows:best.rows,text:best.text};
+  }
+  return {rows,text:texts.join("\n—\n")};
+}
+function consolidate(cands){
+  // préfixe des lits le plus fréquent (ex. « 060 ») pour écarter les numéros mal lus
+  const pre={}; cands.forEach(c=>{const l=c.lit.replace(/^(\d{4})$/,"0$1"); if(/^0\d{4}$/.test(l)) pre[l.slice(0,3)]=(pre[l.slice(0,3)]||0)+1});
+  const P=Object.keys(pre).sort((a,b)=>pre[b]-pre[a])[0];
+  const roomOf=lit=>{const l=lit.replace(/^(\d{4})$/,"0$1"); if(P&&l.slice(0,3)===P) return String(parseInt(l,10)%1000); if(!P&&/^\d{1,4}$/.test(lit)) return lit.replace(/^0+/,""); return ""};
+  const groups=[];
+  cands.forEach(c=>{
+    const nm=splitName(c.name), N=normN(nm.nom), F=normN(nm.prenom).slice(0,3); if(N.replace(/ /g,"").length<2) return;
+    // même nom (à une faute près) ET même début de prénom : GAUTHIER Jean ≠ GAUTIER Annie
+    let g=groups.find(g=>lev(N,g.N)<=Math.max(1,Math.floor(N.length/5))&&(!F||!g.F||lev(F,g.F)<=1));
+    if(!g){g={N,F,items:[]};groups.push(g)}
+    g.items.push({...c,room:roomOf(c.lit)});
+  });
+  const top=(arr)=>{const m={};arr.forEach(x=>{if(x)m[x]=(m[x]||0)+1});return Object.keys(m).sort((a,b)=>m[b]-m[a])[0]||""};
+  let rows=groups.map(g=>({ch:top(g.items.map(x=>x.room)),name:top(g.items.map(x=>x.name)),sexe:top(g.items.map(x=>x.sexe)),votes:g.items.length,line:g.items[0].line}))
+    .filter(r=>r.votes>=2||r.ch); // une lecture isolée sans numéro de lit valide est trop douteuse
+  // un lit = un patient : une lecture isolée qui tombe sur le lit d'un patient mieux lu est un doublon déformé
+  rows=rows.filter(r=>!(r.ch&&r.votes===1&&rows.some(o=>o!==r&&o.ch===r.ch&&o.votes>1)));
+  return rows
+    .sort((a,b)=>(+a.ch||999)-(+b.ch||999));
 }
 function lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]}
 const normN=x=>noAcc(x).toUpperCase().replace(/[^A-Z ]/g,"").trim();
@@ -623,7 +670,6 @@ function renderScan(){
   let h=`<div class="card"><div class="mute">Prenez une ou plusieurs photos du plan (imprimé ou écran). La lecture se fait sur le téléphone : rien n'est envoyé sur internet, et la photo n'est pas conservée.</div>
     <div class="row" style="margin-top:8px"><label class="btn pri" style="flex:1;text-align:center">📷 Prendre / ajouter une photo<input type="file" id="ph" accept="image/*" capture="environment" multiple hidden></label></div>
     <div class="row" style="margin-top:6px"><label class="btn sm" style="flex:1;text-align:center">Choisir dans la galerie<input type="file" id="ph2" accept="image/*" multiple hidden></label></div>
-    <button class="btn sm" id="phdemo" style="width:100%;margin-top:6px">Essayer avec un plan fictif</button>
     <div id="prog" class="mute" style="margin-top:6px">${SCAN.busy?"Lecture en cours…":SCAN.raw.length?SCAN.raw.length+" photo(s) lue(s).":""}</div></div>`;
   if(SCAN.rows.length){
     h+=`<div class="card"><h2>Patients trouvés (${SCAN.rows.length})</h2><div class="mute">Cochez ceux à ajouter ou mettre à jour. Corrigez si besoin.</div>`;
@@ -640,32 +686,15 @@ function renderScan(){
       const w=await getWorker(m=>{if(m.status&&pr)pr.textContent=(m.status.includes("recogniz")?"Lecture":"Préparation")+"… "+Math.round((m.progress||0)*100)+" %"});
       for(let i=0;i<files.length;i++){
         if(pr) pr.textContent=`Photo ${i+1}/${files.length}…`;
-        // 1) plan en deux colonnes : on lit chaque moitié séparément, ligne par ligne
-        const img=await loadImg(files[i]); let rows=[], texts=[];
-        await w.setParameters({tessedit_pageseg_mode:"6"});
-        for(const [a,b,lab] of [[0,0.53,"gauche"],[0.47,1,"droite"]]){
-          if(pr) pr.textContent=`Photo ${i+1}/${files.length} : lecture colonne ${lab}…`;
-          const {data}=await w.recognize(prepCrop(img,a,b,2000)); texts.push(data.text);
-          parseLines(data.text).forEach(r=>{if(!rows.some(x=>x.ch===r.ch))rows.push(r)});
-        }
-        await w.setParameters({tessedit_pageseg_mode:"3"});
+        const img=await loadImg(files[i]);
+        const res=await readPlan(img,w,(k,n)=>{if(pr) pr.textContent=`Photo ${i+1}/${files.length} : lecture ${k}/${n}…`});
         URL.revokeObjectURL(img.src);
-        if(rows.length>=3){SCAN.raw.push(texts.join("\n—\n")); mergeRows(rows); continue;}
-        // 2) sinon : image entière, plusieurs tailles, on garde la meilleure lecture
-        let best={rows:[],text:""};
-        for(const target of [2000,3000,1400]){
-          if(pr) pr.textContent=`Photo ${i+1}/${files.length} : lecture…`;
-          const c=await prepImage(files[i],target); const {data}=await w.recognize(c);
-          const rows=parseLines(data.text); if(rows.length>best.rows.length) best={rows,text:data.text};
-          if(best.rows.length>=3 && target!==2000) break;
-        }
-        SCAN.raw.push(best.text); mergeRows(best.rows);
+        SCAN.raw.push(res.text); mergeRows(res.rows);
       }
     }catch(err){toast("Erreur de lecture");console.error(err)}
     SCAN.busy=false; renderScan();
   };
   $("#ph").onchange=onFiles; $("#ph2").onchange=onFiles;
-  $("#phdemo").onclick=async()=>{const bl=await (await fetch("demo/plan-exemple.jpg")).blob(); DEMO_SCAN=true; onFiles({target:{files:[new File([bl],"plan-exemple.jpg",{type:"image/jpeg"})]}})};
   app.querySelectorAll("[data-on]").forEach(c=>c.onchange=()=>SCAN.rows[+c.dataset.on].on=c.checked);
   app.querySelectorAll("[data-ch]").forEach(c=>c.oninput=()=>SCAN.rows[+c.dataset.ch].ch=c.value.trim().toUpperCase());
   app.querySelectorAll("[data-ini]").forEach(c=>c.oninput=()=>SCAN.rows[+c.dataset.ini].name=c.value.trim());
@@ -678,10 +707,10 @@ function renderScan(){
       const nm=splitName(r.name);
       const cur=r.known&&DB.patients.find(x=>x.id===r.known);
       if(cur){cur.chambre=r.ch; if(!cur.nom){cur.nom=nm.nom;cur.prenom=nm.prenom} return;}
-      DB.patients.push({id:uid(),demo:DEMO_SCAN||undefined,chambre:r.ch,nom:nm.nom,prenom:nm.prenom,ini:initials(nm.nom,nm.prenom),sexe:r.sexe||"",ops:[],missions:[],mots:{},septique:false}); add++;
+      DB.patients.push({id:uid(),chambre:r.ch,nom:nm.nom,prenom:nm.prenom,ini:initials(nm.nom,nm.prenom),sexe:r.sexe||"",ops:[],missions:[],mots:{},septique:false}); add++;
     });
     app.querySelectorAll("[data-gone]:checked").forEach(c=>{const p=DB.patients.find(x=>x.id===c.dataset.gone); if(p){p.sortie=DAY;out++}});
-    save(); SCAN={rows:[],raw:[],busy:false}; DEMO_SCAN=false; go({name:"list"}); toast(`${add} nouveau(x), ${out} sorti(s)`);
+    save(); SCAN={rows:[],raw:[],busy:false}; go({name:"list"}); toast(`${add} nouveau(x), ${out} sorti(s)`);
   };
 }
 
@@ -837,21 +866,6 @@ function recapHTML(from,to){
   return h+`</body></html>`;
 }
 
-/* ---------- Démo ---------- */
-function loadDemo(){
-  const d=n=>iso(new Date(Date.now()-n*864e5));
-  const mk=(ch,nm,sexe,ops,sept)=>{const[nom,prenom]=nm.split(" ");return {id:uid(),demo:true,chambre:ch,nom,prenom,ini:initials(nom,prenom),sexe,ops,missions:[],mots:{},septique:!!sept}};
-  const a=mk("301","MARTIN Jeanne","F",[{label:"Réduction et ostéosynthèse de fracture pertrochantérienne par clou gamma court",date:d(18),cote:"D"}]);
-  a.mots[d(1)]={sel:{douleur:0,mollets:0,pansement:0,cicatrice:0,hb:1,crp:0,radiopo:0,radioctl:0,lever:0,progres:0,transit:0,avis:0},f:{hb:{"n0:g/dL":"10,4","c1:":"en baisse"},_hbio:{"d0:bilan":d(3)},avis:{"s0:spécialité":"gériatrique"}},sf:{},free:""};
-  a.missions.push({id:uid(),text:"Demander avis gériatrique",date:d(1),done:false});
-  const b=mk("302","BERNARD Louis","M",[{label:"PTH sur coxarthrose",date:d(2),cote:"G"}]);
-  b.mots[d(1)]={sel:{douleur:1,mollets:0,pansref:0,hemo:0,radiopo:0,progres:1},f:{pansref:{"c0:":"aujourd'hui"}},sf:{},free:""};
-  const c=mk("305","ROBERT Henri","M",[{label:"PTG sur gonarthrose",date:d(30),cote:"D"},{label:"Lavage-débridement",date:d(6),cote:"D"}],true);
-  c.mots[d(1)]={sel:{douleur:0,mollets:0,pansement:0,cicatrice:1,prel:2,atb:0,avisinf:0,evol:0,voie:0,crp:1,lever:0},f:{prel:{"d0:date":d(6),"m1:germe(s)":"S. aureus (SAMS)"},atb:{"d2:début":d(5),"m1:molécule(s)":"céfazoline|rifampicine","n3:semaines":"6"},_hbio:{"d0:bilan":d(2)},avisinf:{"d0:date":d(4),"t1:conclusion":"IV 2 semaines puis relais per os"},voie:{"d0:date":d(4)},crp:{"n0:mg/L":"85"}},sf:{},free:""};
-  c.missions.push({id:uid(),text:"Prescrire bilan CRP",date:d(1),done:true,doneOn:d(1)});
-  const e=mk("308","PETIT Lucas","M",[{label:"Ostéosynthèse de fracture de l'extrémité distale du radius par plaque antérieure",date:d(1),cote:"G"}]);
-  DB.patients.push(a,b,c,e); save(); render(); toast("4 patients fictifs ajoutés");
-}
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>go({name:b.dataset.tab}));
 
 /* ---------- Plus ---------- */
@@ -869,7 +883,6 @@ function renderMore(){
     <input id="gcid" value="${esc(DB.gClientId||"")}" placeholder="xxxx.apps.googleusercontent.com" style="width:100%;margin-top:6px">
     <div class="row" style="margin-top:6px"><button class="btn sm" id="gtest">Tester l'envoi</button></div></div>
   <div class="card"><h2>Export</h2><label class="switch"><input type="checkbox" id="fulln" ${DB.fullNames===false?"":"checked"}> Noms complets dans les exports</label><div class="mute">Décoché : chambre + initiales seulement.</div></div>
-  <div class="card"><h2>Patients fictifs (test)</h2><div class="row"><button class="btn sm" id="dmadd">Charger</button><button class="btn sm danger" id="dmdel">Effacer les patients fictifs</button></div></div>
   <div class="card"><h2>Interventions ajoutées</h2>${(DB.custom||[]).length?DB.custom.map((c,i)=>`<div class="row item"><span style="flex:1">${esc(c.label)} <span class="mute">(${c.cat}, ${c.sub})</span></span><button class="btn sm danger" data-rc="${i}">×</button></div>`).join(""):'<div class="mute">Aucune.</div>'}</div>`;
   $("#bupd").onclick=forceUpdate;
   $("#bwho").onclick=()=>go({name:"who"});
@@ -880,8 +893,6 @@ function renderMore(){
   $("#gcid").onchange=e=>{DB.gClientId=e.target.value.trim()||null;gToken=null;save();toast("Enregistré")};
   $("#gtest").onclick=()=>{if(!DB.gClientId)return toast("Collez d'abord l'identifiant");driveUpload("Test appli mots","Ceci est un test d'envoi depuis l'appli Mots quotidiens.")};
   $("#fulln").onchange=e=>{DB.fullNames=e.target.checked;save()};
-  $("#dmadd").onclick=()=>{loadDemo();go({name:"list"})};
-  $("#dmdel").onclick=()=>{DB.patients=DB.patients.filter(p=>!p.demo);save();toast("Patients fictifs effacés")};
   $("#day").onchange=e=>{if(e.target.value){DAY=e.target.value;toast("Visite du "+frFull(DAY))}};
   $("#bk").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(DB)],{type:"application/json"}));a.download="sauvegarde-mots-"+today()+".json";a.click()};
   $("#rs").onchange=e=>{const r=new FileReader();r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.patients)throw 0;if(confirm("Remplacer les données actuelles par cette sauvegarde ?")){DB=d;save();go({name:"list"})}}catch(x){toast("Fichier invalide")}};r.readAsText(e.target.files[0])};
@@ -890,7 +901,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-15 v17";
+const VERSION="2026-12-15 v18";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
