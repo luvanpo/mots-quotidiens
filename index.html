@@ -813,6 +813,54 @@ function renderExport(){
   $("#rfile").onclick=()=>{const body=recapText(REC.from,REC.to)+"\n"; sendDrive(`Récap semaine du ${fr(REC.from)} au ${fr(REC.to)} – ${USER}`,()=>recapHTML(REC.from,REC.to),`recap-semaine-${REC.from}-au-${REC.to}.txt`,body,true)};
 }
 function motLines(p,day){const t=motText(p,day,false);return t?t.split("\n").map(x=>x.trim()).filter(Boolean):[]}
+// Synthèse de la semaine : relit tous les mots et ne garde que ce qui a compté
+// (anomalies et leur évolution, valeurs biologiques, avis, imagerie, infectieux, rééducation, notes libres).
+const RC_ROUTINE=new Set(["douleur","mollets","pansement","cicatrice","deficit","hemo","confusion","transit","evol","iono"]);
+const RC_SKIP=new Set(["pansref","pasbilan","radiopo","lever"]);
+const RC_THEME={gen:"Général",inf:"Infectieux",bio:"Biologie",img:"Imagerie",reed:"Rééducation",aut:"Autres"};
+const RC_VAL={hb:"Hb",crp:"CRP",rein:"Créatinine"};
+// « A (le 10/12) → B (dès le 12/12) », en retirant le début commun (« Marche avec déambulateur sur 10 m → 20 m »)
+function chain(seq){
+  const noJ=t=>t.replace(/\bJ-?\d+\b/g,"").replace(/\s+/g," ").trim();
+  const runs=[]; seq.forEach(x=>{const l=runs[runs.length-1]; if(l&&noJ(l.t)===noJ(x.t)) l.t=x.t; else runs.push({...x})});
+  return runs.map((x,k)=>{let t=x.t; if(k>0){const a=runs[k-1].t; let i=0; while(i<a.length&&i<t.length&&a[i]===t[i]) i++; const cut=t.lastIndexOf(" ",i); if(cut>0&&cut<t.length-1&&i>=8) t=t.slice(cut+1)}
+    const dated=/\d\d\/\d\d/.test(t); return dated?t:`${t} (${k===0&&runs.length>1?"le ":k>0?"dès le ":""}${fr(x.d)})`}).join(" → ");
+}
+function weekFacts(p,from,to){
+  const days=Object.keys(p.mots||{}).filter(d=>d>=from&&d<=to).sort();
+  const out=[], noJ=t=>t.replace(/\bJ-?\d+\b/g,"").replace(/\s+/g," ").trim(), hasDate=t=>/\d\d\/\d\d/.test(t);
+  SECTIONS.forEach(s=>{
+    const facts=[];
+    s.items.forEach(it=>{
+      if(RC_SKIP.has(it.id)) return;
+      const seq=[];
+      days.forEach(d=>{const m=p.mots[d]; const i=m.sel?m.sel[it.id]:undefined; if(i===undefined||it.v[i]===undefined) return;
+        let date=d; if(s.id==="bio"){const bd=Object.values((m.f||{})["_h"+s.id]||{})[0]; if(bd&&bd<=d) date=bd}
+        const f=(m.f||{})[it.id]||{}; seq.push({d:date,i,f,t:fill(it.v[i],f,p,d)})});
+      if(!seq.length) return;
+      if(RC_VAL[it.id]&&seq.some(x=>it.id==="hb"||x.i===1)){ // série de valeurs datées
+        const v=[]; seq.forEach(x=>{const n=x.i===0&&it.id!=="hb"?"normale":(x.t.match(/\d+(?:[.,]\d+)?/)||["?"])[0]; const k=v.findIndex(y=>y.d===x.d); if(k>=0) v[k].n=n; else v.push({d:x.d,n})});
+        const w=v.filter((x,k)=>k===0||x.n!==v[k-1].n);
+        facts.push(`${RC_VAL[it.id]} : ${w.map(x=>`${x.n}${x.n!=="normale"&&it.id==="hb"?" g/dL":""} (${fr(x.d)})`).join(" → ")}`);
+        return;
+      }
+      if(RC_ROUTINE.has(it.id)||RC_VAL[it.id]){ // normal tous les jours : rien à dire ; sinon l'évolution
+        if(seq.every(x=>x.i===0)) return;
+        facts.push(chain(seq));
+        return;
+      }
+      // événements : une chaîne par sujet (ex. un avis par spécialité), du premier état au dernier
+      const grp=new Map(); seq.forEach(x=>{const k=["avis","autreimg"].includes(it.id)?String(Object.values(x.f)[0]||"").toLowerCase():""; if(!grp.has(k))grp.set(k,[]); grp.get(k).push(x)});
+      grp.forEach(g=>facts.push(chain(g)));
+    });
+    const sf=new Set(); days.forEach(d=>{const t=((p.mots[d].sf||{})[s.id]||"").trim(); if(t&&!sf.has(t)){sf.add(t);facts.push(`${fr(d)} : ${t.replace(/\n+/g," ; ")}`)}});
+    if(facts.length){out.push(RC_THEME[s.id]+" :");facts.forEach(f=>out.push("  • "+f))}
+  });
+  const nt=new Set(), notes=[]; days.forEach(d=>{const t=(p.mots[d].free||"").trim(); if(t&&!nt.has(t)){nt.add(t);notes.push(`  • ${fr(d)} : ${t.replace(/\n+/g," ; ")}`)}});
+  if(notes.length) out.push("Notes :",...notes);
+  if(!out.length&&days.length) out.push("RAS cette semaine");
+  return out;
+}
 function recapText(from,to){
   const ps=(REC.list||DB.patients).filter(p=>{const ds=Object.keys(p.mots||{}).filter(d=>d>=from&&d<=to);return ds.length||(!p.sortie||p.sortie>from)&&(p.ops||[]).some(o=>o.date&&o.date<=to)})
     .sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
@@ -824,15 +872,9 @@ function recapText(from,to){
     (p.ops||[]).forEach(o=>L.push(`${o.motif?"Hospitalisé pour ":""}${o.label}${o.cote?" ("+{D:"droit",G:"gauche",B:"bilatéral"}[o.cote]+")":""} le ${o.date?frFull(o.date):"…"}`));
     if(p.sortie&&p.sortie<=iso(new Date(new Date(to+"T12:00:00").getTime()+864e5))){const d=iso(new Date(new Date(p.sortie+"T12:00:00").getTime()-864e5));L.push(`Sorti${p.sexe==="F"?"e":""} le ${frFull(d)}`)}
     else{const o=(p.ops||[])[p.ops.length-1]; L.push(`Toujours hospitalisé${p.sexe==="F"?"e":""}${o&&o.date?" (J"+dayDiff(o.date,to)+")":""}`)}
-    const days=Object.keys(p.mots||{}).sort(); const inW=days.filter(d=>d>=from&&d<=to);
-    const ev=[]; inW.forEach(d=>{const i=days.indexOf(d); if(i===0) return; const prev=i>0?new Set(motLines(p,days[i-1]).map(x=>x.replace(/\bJ\d+\b/g,""))):new Set();
-      const head=new Set(header(p,d).split("\n")); const secT=new Set(SECTIONS.map(s=>fill(s.title,(p.mots[d].f||{})["_h"+s.id]||{},p,d)));
-      const nw=motLines(p,d).filter(x=>!head.has(x)&&!secT.has(x)&&!/^Sur le plan|^Imagerie|^Rééducation|^Autres/.test(x)&&!prev.has(x.replace(/\bJ\d+\b/g,"")));
-      if(nw.length) ev.push(`  ${fr(d)} : ${nw.join(" ; ")}`)});
-    if(ev.length){L.push("Événements :");L.push(...ev)}
-    const ms=(p.missions||[]).filter(m=>m.date>=from&&m.date<=to||!m.done);
-    if(ms.length){L.push("Missions :");ms.forEach(m=>L.push(`  ${m.done?"[fait]":"[EN ATTENTE]"} ${m.text} (${fr(m.date)})`))}
-    const last=inW[inW.length-1]; if(last){L.push(`Dernier mot (${fr(last)}) :`);motText(p,last,false).split("\n").filter(Boolean).forEach(x=>L.push("  "+x))}
+    L.push(...weekFacts(p,from,to));
+    const ms=(p.missions||[]).filter(m=>m.date<=to&&(m.done?(m.doneOn||m.date)>=from:true));
+    if(ms.length){L.push("Missions :");ms.forEach(m=>L.push(`  ${m.done?"✓ fait":"⏳ à faire"} : ${m.text} (${m.done&&m.doneOn?"le "+fr(m.doneOn):"depuis le "+fr(m.date)})`))}
     out.push(L.join("\n"));
   }catch(e){console.error(e);out.push(plabel(p)+" (erreur de lecture)")} });
   return out.join("\n\n==========\n\n");
@@ -1210,7 +1252,7 @@ async function dayHTML(day){
 function recapHTML(from,to){
   const t=recapText(from,to).split("\n\n==========\n\n");
   let h=`<html><head><meta charset="utf-8"></head><body style="font-family:Arial"><p style="font-size:22pt;color:#1f5f8b;margin:0"><b>Récap de la semaine</b></p><p style="color:#6b7685">${t[0].replace(/\n/g," · ")} · par ${esc(USER)}</p>`;
-  t.slice(1).forEach(b=>{const ls=b.split("\n");h+=`<hr><p style="font-size:14pt;color:#1f5f8b;margin-bottom:2pt"><b>${esc(ls[0])}</b></p><p style="font-size:10.5pt">`+ls.slice(1).map(l=>/^(Événements|Missions|Dernier mot)/.test(l)?`<b>${esc(l)}</b>`:esc(l).replace(/^ {2}/,"&nbsp;&nbsp;&nbsp;&nbsp;")).join("<br>")+`</p>`});
+  t.slice(1).forEach(b=>{const ls=b.split("\n");h+=`<hr><p style="font-size:14pt;color:#1f5f8b;margin-bottom:2pt"><b>${esc(ls[0])}</b></p><p style="font-size:10.5pt">`+ls.slice(1).map(l=>/^(Général|Infectieux|Biologie|Imagerie|Rééducation|Autres|Notes|Missions) :/.test(l)?`<b>${esc(l)}</b>`:esc(l).replace(/^ {2}/,"&nbsp;&nbsp;&nbsp;&nbsp;")).join("<br>")+`</p>`});
   return h+`</body></html>`;
 }
 
@@ -1249,7 +1291,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-15 v23";
+const VERSION="2026-12-15 v24";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
