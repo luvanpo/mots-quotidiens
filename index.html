@@ -338,6 +338,7 @@ function r_(){
   if(view.name==="missions") return renderMissions();
   if(view.name==="more") return renderMore();
   if(view.name==="scan") return renderScan();
+  if(view.name==="suivi") return renderSuivi();
 }
 
 /* ---------- Liste ---------- */
@@ -940,12 +941,13 @@ async function syncVisit(){
     else{ const meta=metaOf(); mh=JSON.stringify(meta);
       body={action:"visite",cle:team().cle,jour:DAY,interne:USER,code:V.code,since:V.since,recs:clean}; if(mh!==V.metaH) body.meta=meta; }
     const j=await postTeam(body);
-    if(!j.ok){ if(GUEST&&j.fini){V.fini=j.erreur;saveRaw();render()} throw new Error(j.erreur||"refusé") }
-    recs.forEach(r=>{const S=V.sent[r.pid];S[r.k]=r._s;S[r.k+"t"]=r.t});
+    if(!j.ok){ if(GUEST&&j.fini){V.fini=j.erreur;saveRaw();render()}
+      throw new Error(/document vide|action inconnue/.test(j.erreur||"")?"le script Google n'est pas à jour : redéploie-le (Nouvelle version)":j.erreur||"refusé") }
+    recs.forEach(r=>{const S=V.sent[r.pid];S[r.k]=r._s;S[r.k+"t"]=r.t; const p=DB.patients.find(x=>x.id===r.pid); if(r.k==="m"&&p&&p.mots[DAY]){p.mots[DAY].by=USER;p.mots[DAY].t=r.t}});
     if(!GUEST){
       if(body.meta) V.metaH=mh;
       if(V.code&&j.nouvelle){V.code=j.code;V.since=0;V.sent={};V.metaH=null;saveRaw();SYNC.busy=false;return syncVisit()} // visite recréée : on renvoie tout
-      V.code=j.code;
+      V.code=j.code; if(j.vus){V.vus=j.vus; V.skew=Date.now()-(j.maintenant||Date.now())}
     } else { if(j.meta) applyMeta(j.meta); V.interne=j.interne; }
     const ch=applyRecs(V,j.recs); V.since=j.rev; saveRaw();
     SYNC.at=Date.now(); SYNC.err="";
@@ -969,10 +971,28 @@ function shareBoxHTML(){
   if(GUEST) return `<div class="row"><span style="flex:1"><b>👥 Visite${DB.vis&&DB.vis.interne?" de "+esc(DB.vis.interne):""}</b><br><span class="mute" id="syncl">${syncLine()}</span></span><button class="btn sm" id="bsync">↻</button></div>`;
   const V=curVisit();
   if(!V||!V.code) return `<button class="btn" id="bshare" style="width:100%">👥 Partager la visite du jour</button><div class="mute" style="margin-top:4px">Un lien pour le chef ou l'externe : ils remplissent les mots, sans accès au Drive.</div>`;
-  return `<div class="row"><span style="flex:1"><b>👥 Visite partagée</b><br><span class="mute" id="syncl">${syncLine()}</span></span><button class="btn sm" id="bsync">↻</button></div>
-    <div class="row" style="margin-top:6px"><button class="btn sm pri" id="bslink" style="flex:1">Envoyer le lien</button><button class="btn sm danger" id="bsstop">Arrêter</button></div>`;
+  const on=guestsSeen(V).filter(g=>g.ago<90).map(g=>esc(g.nom));
+  return `<div class="row"><span style="flex:1"><b>👥 Visite partagée</b> · ${on.length?`<span style="color:#2e7d4f">● ${on.join(", ")}</span>`:`<span class="mute">aucun invité connecté</span>`}<br><span class="mute" id="syncl">${syncLine()}</span></span><button class="btn sm" id="bsync">↻</button></div>
+    <div class="row" style="margin-top:6px"><button class="btn sm pri" id="bsuivi" style="flex:1">Suivi de la visite</button><button class="btn sm" id="bslink">Envoyer le lien</button><button class="btn sm danger" id="bsstop">Arrêter</button></div>`;
 }
-function paintShare(){const b=$("#sharebox"); if(b&&view.name==="list"){b.innerHTML=shareBoxHTML();bindShareBox()}}
+function paintShare(){const b=$("#sharebox"); if(b&&view.name==="list"){b.innerHTML=shareBoxHTML();bindShareBox()} if(view.name==="suivi"&&!SYNC.busy) renderSuivi()}
+function guestsSeen(V){const now=Date.now()-(V.skew||0);return Object.entries(V.vus||{}).map(([nom,t])=>({nom,ago:Math.max(0,Math.round((now-t)/1000))})).sort((a,b)=>a.ago-b.ago)}
+function agoTxt(s){return s<60?"à l'instant":s<3600?`il y a ${Math.round(s/60)} min`:`il y a ${Math.round(s/3600)} h`}
+// Suivi : qui est connecté, qui a rempli quoi, où en est la visite
+function renderSuivi(){
+  const V=curVisit(); if(!V||!V.code) return go({name:"list"});
+  setHeader("Suivi de la visite",{name:"list"}); $("#hdr").innerHTML=`<button id="bsync2">↻</button>`; $("#bsync2").onclick=()=>syncVisit();
+  const ps=active().sort(byRoom), cnt={todo:0,partial:0,done:0}, by={};
+  ps.forEach(p=>{const st=status(p,DAY);cnt[st]++; const m=p.mots&&p.mots[DAY]; if(m&&(m.status||m.by)){const w=m.by||USER;(by[w]=by[w]||{done:0,partial:0,todo:0,n:0});by[w][st]++;by[w].n++}});
+  const gs=guestsSeen(V);
+  let h=`<div class="card"><h2>Synchronisation</h2><div>${syncLine()||"pas encore synchronisé"}</div><div class="mute" style="margin-top:4px">Les mots des invités arrivent ici toutes les 20 secondes environ.</div></div>
+  <div class="card"><h2>Invités</h2>${gs.length?gs.map(g=>`<div class="row item"><span style="flex:1"><span style="color:${g.ago<90?"#2e7d4f":"#9aa5b1"}">●</span> <b>${esc(g.nom)}</b></span><span class="mute">${g.ago<90?"connecté":"vu "+agoTxt(g.ago)}</span></div>`).join(""):`<div class="mute">Personne n'a encore ouvert le lien.</div>`}</div>
+  <div class="card"><h2>Avancement (${cnt.done}/${ps.length} finis)</h2><div class="prog"><i class="b-ok" style="width:${ps.length?100*cnt.done/ps.length:0}%"></i><i class="b-part" style="width:${ps.length?100*cnt.partial/ps.length:0}%"></i></div>
+    ${Object.entries(by).map(([w,c])=>`<div class="row item"><span style="flex:1"><b>${esc(w)}</b>${w===USER?" (vous)":""}</span><span class="mute">${c.done} fini${c.done>1?"s":""} · ${c.partial} à compléter</span></div>`).join("")||'<div class="mute">Aucun mot rempli pour l\'instant.</div>'}</div>
+  <div class="card"><h2>Patients</h2>${ps.map(p=>{const st=status(p,DAY),m=p.mots&&p.mots[DAY];return `<div class="row item" data-id="${p.id}"><span style="width:38px"><b>${esc(p.chambre||"–")}</b></span><span style="flex:1;min-width:0">${esc(pname(p))}${m&&m.by?`<br><span class="mute">par ${esc(m.by)}${m.t?" à "+hm(m.t):""}</span>`:""}</span><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`}).join("")}</div>`;
+  app.innerHTML=h;
+  app.querySelectorAll("[data-id]").forEach(e=>e.onclick=()=>go({name:"patient",id:e.dataset.id}));
+}
 function bindShareBox(){
   if($("#bsync")) $("#bsync").onclick=()=>syncVisit();
   if($("#bshare")) $("#bshare").onclick=async()=>{
@@ -982,6 +1002,7 @@ function bindShareBox(){
     await syncVisit(); if(DB.visite&&DB.visite.code) sendVisitLink(); else {DB.visite=null;saveRaw();paintShare();toast("Échec : "+SYNC.err)}
   };
   if($("#bslink")) $("#bslink").onclick=sendVisitLink;
+  if($("#bsuivi")) $("#bsuivi").onclick=()=>go({name:"suivi"});
   if($("#bsstop")) $("#bsstop").onclick=async()=>{
     if(!confirm("Arrêter le partage ? Le lien ne marchera plus. Les mots déjà reçus restent sur votre téléphone.")) return;
     await syncVisit(); try{await postTeam({action:"stop",cle:team().cle,code:DB.visite.code})}catch(e){}
@@ -1072,7 +1093,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-15 v20";
+const VERSION="2026-12-15 v21";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
