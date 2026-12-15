@@ -367,7 +367,7 @@ function renderList(){
     const o=(p.ops||[])[p.ops.length-1];
     const mis=(p.missions||[]).filter(m=>!m.done).length;
     h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${!p.nom?' <span class="mute">(nom à compléter)</span>':""}${p.sortie?' <span class="badge b-mis">sortie</span>':""}${p.septique?' <span class="badge b-sep">sept.</span>':""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
-      <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:"Intervention à renseigner"}${p.mots&&p.mots[DAY]&&p.mots[DAY].by&&p.mots[DAY].by!==USER?` · <i>par ${esc(p.mots[DAY].by)}</i>`:""}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
+      <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:'<span style="color:#b3541e">⚠️ Intervention / date à renseigner</span>'}${p.mots&&p.mots[DAY]&&p.mots[DAY].by&&p.mots[DAY].by!==USER?` · <i>par ${esc(p.mots[DAY].by)}</i>`:""}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
   });
   h+=`</div>`;
   app.innerHTML=h;
@@ -410,6 +410,9 @@ function renderPatient(p){
   const has=st=>{if(st.s){if(st.s.septic&&!p.septique)return false;return st.s.items.some(it=>m.sel[it.id]!==undefined)||!!(m.sf[st.s.id]||"").trim()}
     if(st.k==="infos")return !!(m.free||"").trim(); if(st.k==="mis")return (p.missions||[]).some(x=>!x.done); return false};
   let h=`<div class="steps" id="steps">${steps.map((st,i)=>`<button class="step${i===STEP.i?" cur":""}${has(st)?" has":""}${st.k==="inf"&&p.septique?" sep":""}" data-step="${i}">${st.t}</button>`).join("")}</div>`;
+  if(!GUEST&&!(p.ops||[]).length) h+=`<div class="card" style="border:2px solid #d9822b;background:#fff8ef;padding:10px 12px"><b>Intervention et date à renseigner</b><div class="mute" style="margin:2px 0 8px">Pour calculer le J+N en tête du mot.</div>
+    <div class="row"><button class="btn sm pri" id="qop" style="flex:1">Opéré(e) : intervention</button><button class="btn sm" id="qhosp" style="flex:1">Non opéré(e)</button></div></div>`;
+  else if(!GUEST&&STEP.i===0){const o=p.ops[p.ops.length-1]; h+=`<div class="mute" style="margin:2px 4px 8px">J${o.date?dayDiff(o.date,DAY):"…"} · ${esc(o.label)} <button class="link" id="qedit" style="display:inline;padding:0">modifier</button></div>`}
   if(m.copiedFrom&&STEP.i===0) h+=`<div class="mute" style="margin:2px 4px 10px">Repris du mot du ${fr(m.copiedFrom)} : ne modifiez que ce qui a changé.</div>`;
   h+=`<div class="pane">`;
   if(cur.s){
@@ -447,6 +450,9 @@ function renderPatient(p){
   const goStep=i=>{STEP.i=i;renderPatient(p);window.scrollTo(0,0)};
   app.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>goStep(+b.dataset.step));
   if($("#bnextstep")) $("#bnextstep").onclick=()=>goStep(STEP.i+1);
+  if($("#qop")) $("#qop").onclick=()=>go({name:"edit",id:p.id,op:"op"});
+  if($("#qhosp")) $("#qhosp").onclick=()=>go({name:"edit",id:p.id,op:"hosp"});
+  if($("#qedit")) $("#qedit").onclick=()=>go({name:"edit",id:p.id});
   if($("#sepon")) $("#sepon").onclick=()=>{p.septique=true;save();renderPatient(p)};
   if($("#sepoff")) $("#sepoff").onclick=()=>{p.septique=false;save();renderPatient(p)};
   if($("#addsf")) $("#addsf").onclick=()=>{m.sf[cur.s.id]=" ";renderPatient(p);const t=app.querySelector("[data-sf]");t.value="";t.focus()};
@@ -530,7 +536,9 @@ function renderEdit(p){
       $("#delp").onclick=()=>{if(confirm("Supprimer définitivement ce patient et ses mots ?")){DB.patients=DB.patients.filter(x=>x.id!==p.id);save();go({name:"list"})}};
     }
     if(isNew&&!p.ops.length) opForm(false);
+    else if(quick&&!p.ops.length) opForm(quick==="hosp");
   };
+  const quick=view.op;
   const opForm=(hosp)=>{
     const f=$("#opform"); let cat="Urgences",sub="Membre inférieur",o={label:"",date:DAY,cote:""};
     const d2=()=>{
@@ -556,7 +564,9 @@ function renderEdit(p){
         o.label=o.label.trim(); if(!o.label) return toast("Intitulé manquant");
         if(hosp) o.motif=true;
         else if(!Object.values(INTERV).some(c=>Object.values(c).some(l=>l.includes(o.label)))&&!(DB.custom||[]).some(c=>c.label===o.label)){(DB.custom=DB.custom||[]).push({cat,sub,label:o.label})}
-        p.ops.push(o); p.ops.sort((a,b)=>(a.date||"").localeCompare(b.date||"")); draw();
+        p.ops.push(o); p.ops.sort((a,b)=>(a.date||"").localeCompare(b.date||""));
+        if(quick&&!isNew){commit();toast("Enregistré");return go({name:"patient",id:p.id})} // saisie rapide depuis le mot : retour direct
+        draw();
       };
     };
     d2();
@@ -738,7 +748,7 @@ function renderScan(){
       DB.patients.push({id:uid(),chambre:r.ch,nom:nm.nom,prenom:nm.prenom,ini:initials(nm.nom,nm.prenom),sexe:r.sexe||"",ops:[],missions:[],mots:{},septique:false}); add++;
     });
     app.querySelectorAll("[data-gone]:checked").forEach(c=>{const p=DB.patients.find(x=>x.id===c.dataset.gone); if(p){p.sortie=DAY;out++}});
-    save(); SCAN={rows:[],raw:[],busy:false}; go({name:"list"}); toast(`${add} nouveau(x), ${out} sorti(s)`);
+    save(); SCAN={rows:[],raw:[],busy:false}; go({name:"list"}); toast(add?`${add} nouveau(x) : renseignez leur intervention en ouvrant chaque patient`:`${out} sorti(s)`);
   };
 }
 
@@ -1062,7 +1072,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-15 v19";
+const VERSION="2026-12-15 v20";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
