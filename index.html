@@ -225,6 +225,12 @@ const lastMot=(p,before)=>Object.keys(p.mots||{}).filter(d=>d<before).sort().pop
 const vuOn=(p,day)=>p.vu===day||day!==today()&&!!(p.mots&&p.mots[day]);
 const missionsOf=p=>(p.missions||[]).filter(x=>x.date===DAY); // une mission ne vaut que pour son jour
 function migrateVu(){ // données d'avant la v26
+  if(!DB.v27){ DB.v27=true;
+    const T=today(), ps=DB.patients.filter(p=>p.vu===undefined||p.vu===T), jour=!GUEST&&DB.visite&&DB.visite.jour===T;
+    if(jour&&ps.some(p=>lastMot(p,T))&&!ps.some(p=>{const m=p.mots&&p.mots[T];return m&&(m.status||m.by)}))
+      ps.forEach(p=>p.vu=lastMot(p,T)||ps.map(q=>lastMot(q,T)).sort().pop());
+    saveRaw();
+  }
   const T=today(), old=DB.patients.filter(p=>p.vu===undefined); if(!old.length) return;
   const enCours=GUEST||DB.visite&&DB.visite.jour===T; // visite d'aujourd'hui déjà commencée : on n'y touche pas
   const last=old.map(p=>lastMot(p,T)).sort().pop()||"";
@@ -396,6 +402,7 @@ function r_(){
   if(view.name==="edit") return renderEdit(view.id?DB.patients.find(p=>p.id===view.id):null);
   if(view.name==="missions") return renderMissions();
   if(view.name==="more") return renderMore();
+  if(view.name==="histo") return renderHisto();
   if(view.name==="scan") return renderScan();
   if(view.name==="suivi") return renderSuivi();
   if(view.name==="visites") return renderVisites();
@@ -421,8 +428,7 @@ function renderList(){
     <div class="prog"><i class="b-ok" style="width:${100*cnt.done/all.length}%"></i><i class="b-part" style="width:${100*cnt.partial/all.length}%"></i></div>
     <input id="search" type="search" placeholder="Rechercher (chambre, nom)…" value="${esc(SEARCH)}" style="width:100%;margin-bottom:8px">`;
   }
-  const prevDay=!all.length&&!GUEST&&!lecture&&DAY===today()?known().map(p=>p.vu||"").filter(d=>d<DAY).sort().pop():"", prevPs=prevDay?known().filter(p=>p.vu===prevDay):[];
-  if(lecture){} else if(!all.length) h+=GUEST?`<div class="empty">${DB.vis&&DB.vis.since?"Aucun patient dans cette visite.":"Chargement de la visite…"}</div>`:`<div class="empty">Aucun patient.<br>Prenez en photo le plan du service<br>ou ajoutez-les avec « + Patient ».${prevDay?`<br><br><button class="btn sm" id="bprev">Reprendre les ${prevPs.length} patients du ${fr(prevDay)}</button><div class="mute" style="margin-top:4px">Avec leurs mots, sans les missions.</div>`:""}</div>`;
+  if(lecture){} else if(!all.length) h+=GUEST?`<div class="empty">${DB.vis&&DB.vis.since?"Aucun patient dans cette visite.":"Chargement de la visite…"}</div>`:`<div class="empty">Aucun patient.<br>Prenez en photo le plan du service<br>ou ajoutez-les avec « + Patient ».</div>`;
   else if(!ps.length) h+=`<div class="empty">Aucun patient dans ce filtre.</div>`;
   h+=`<div class="plist">`;
   ps.forEach(p=>{
@@ -440,7 +446,6 @@ function renderList(){
   bindShareBox();
   if(GUEST||lecture) return;
   if(!curVisit()&&Date.now()-(DAYINFO.tried||0)>60000) loadDayInfo();
-  if($("#bprev")) $("#bprev").onclick=()=>{prevPs.forEach(p=>p.vu=DAY);save();renderList();afterScan()};
   $("#bscan").onclick=()=>go({name:"scan"}); $("#badd").onclick=()=>go({name:"edit"});
   if(all.length){const nM=all.filter(p=>p.mots&&p.mots[DAY]).length; bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots du jour (${nM})</button>`;
   $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot commencé aujourd'hui"); copy(t)};}
@@ -1367,10 +1372,23 @@ function recapHTML(from,to){
 
 document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>go({name:b.dataset.tab}));
 
+/* ---------- Historique (⋯) : mots des jours précédents, en lecture seule ---------- */
+function renderHisto(){
+  setHeader("Historique",{name:"more"}); $("#hdr").innerHTML=""; bar.innerHTML="";
+  const T=today(), days=[...new Set(DB.patients.flatMap(p=>Object.keys(p.mots||{})))].filter(d=>d<T).sort().reverse();
+  const of=d=>DB.patients.filter(p=>p.mots&&p.mots[d]).sort(byRoom);
+  const back=known().filter(p=>p.vu&&p.vu<T), last=back.map(p=>p.vu).sort().pop(), again=back.filter(p=>p.vu===last);
+  app.innerHTML=(days.length?`<div class="card">${days.map(d=>`<details class="item" data-d="${d}"><summary><b>${frFull(d)}</b> <span class="mute">${of(d).length} mot${of(d).length>1?"s":""}</span></summary><div></div></details>`).join("")}</div>`:`<div class="empty">Aucun mot des jours précédents.</div>`)
+    +(again.length&&!active().length&&DAY===T?`<div class="card"><div class="mute">Pas de photo possible aujourd'hui ?</div><button class="btn sm" id="bprev" style="margin-top:4px">Reprendre les ${again.length} patients du ${fr(last)}</button></div>`:"");
+  app.querySelectorAll("[data-d]").forEach(e=>e.ontoggle=()=>{const box=e.lastElementChild; if(!e.open||box.innerHTML) return;
+    box.innerHTML=of(e.dataset.d).map(p=>`<details style="margin:5px 0 0 8px"><summary>${esc(p.chambre?p.chambre+" · ":"")}${esc(pname(p))}</summary><pre class="mot" style="margin-top:4px">${esc(motText(p,e.dataset.d,false)||"(mot vide)")}</pre></details>`).join("")});
+  if($("#bprev")) $("#bprev").onclick=()=>{again.forEach(p=>p.vu=T);save();go({name:"list"});afterScan()};
+}
+
 /* ---------- Plus ---------- */
 function renderMore(){
   setHeader("Réglages",{name:"list"}); $("#hdr").innerHTML="";
-  app.innerHTML=`<div class="card"><h2>Compte</h2><div class="row"><span style="flex:1"><b>${esc(USER)}</b></span><button class="btn sm" id="bwho">Changer de compte</button></div></div><div class="card"><h2>Jour de la visite</h2><input type="date" id="day" value="${DAY}"><div class="mute" style="margin-top:4px">Pour corriger le mot d'un autre jour.</div>${active().length&&DAY===today()&&!GUEST?`<button class="btn sm danger" id="bvide" style="margin-top:6px">Vider la liste d'aujourd'hui</button>`:""}</div>
+  app.innerHTML=`<button class="btn" id="bhisto" style="width:100%;margin-bottom:7px">🕘 Historique des mots</button><div class="card"><h2>Compte</h2><div class="row"><span style="flex:1"><b>${esc(USER)}</b></span><button class="btn sm" id="bwho">Changer de compte</button></div></div><div class="card"><h2>Jour de la visite</h2><input type="date" id="day" value="${DAY}"><div class="mute" style="margin-top:4px">Pour corriger le mot d'un autre jour.</div>${active().length&&DAY===today()&&!GUEST?`<button class="btn sm danger" id="bvide" style="margin-top:6px">Vider la liste d'aujourd'hui</button>`:""}</div>
   <div class="card"><h2>Sauvegarde</h2><div class="mute">Les données restent uniquement sur ce téléphone. Gardez une sauvegarde de temps en temps.</div>
   <div class="row" style="margin-top:8px"><button class="btn sm" id="bk">Exporter la sauvegarde</button><label class="btn sm">Restaurer<input type="file" id="rs" accept=".json" hidden></label></div></div>
   <div class="card"><h2>Version</h2><div class="row"><span class="mute" style="flex:1">${VERSION}</span><button class="btn sm" id="bupd">Mettre à jour l'appli</button></div><div class="mute" style="margin-top:4px">Vos patients et vos mots sont conservés.</div></div>
@@ -1383,6 +1401,7 @@ function renderMore(){
     <div class="row" style="margin-top:6px"><button class="btn sm" id="gtest">Tester l'envoi</button></div></div>
   <div class="card"><h2>Export</h2><label class="switch"><input type="checkbox" id="fulln" ${DB.fullNames===false?"":"checked"}> Noms complets dans les exports</label><div class="mute">Décoché : chambre + initiales seulement.</div></div>
   <div class="card"><h2>Interventions ajoutées</h2>${(DB.custom||[]).length?DB.custom.map((c,i)=>`<div class="row item"><span style="flex:1">${esc(c.label)} <span class="mute">(${c.cat}, ${c.sub})</span></span><button class="btn sm danger" data-rc="${i}">×</button></div>`).join(""):'<div class="mute">Aucune.</div>'}</div>`;
+  $("#bhisto").onclick=()=>go({name:"histo"});
   if($("#bvide")) $("#bvide").onclick=()=>{const ps=active(), n=ps.filter(p=>status(p,DAY)!=="todo").length;
     if(!confirm(`Retirer les ${ps.length} patients de la liste d'aujourd'hui ?${n?`\n\nAttention : ${n} mot(s) déjà rempli(s) aujourd'hui ne seront plus dans la liste ni dans l'export.`:""}`)) return;
     ps.forEach(p=>p.vu=lastMot(p,DAY)); save(); go({name:"list"}); toast("Liste vidée")};
@@ -1409,7 +1428,7 @@ document.addEventListener("visibilitychange",()=>{
   if(today()!==CURDAY){CURDAY=DAY=today();DAYINFO={resp:"",at:0,busy:false};REC.from=null;SCAN={rows:[],raw:[],busy:false};FILTER="all";SEARCH="";go({name:"list"})}
   else if(DAY<today()&&view.name==="list"){DAY=today();render()}
 });
-const VERSION="2026-12-27 v26";
+const VERSION="2026-12-27 v27";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
