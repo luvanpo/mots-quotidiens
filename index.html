@@ -117,6 +117,8 @@ const INTERV = {
     "Rachis": ["Ostéosynthèse percutanée de fracture vertébrale","Arthrodèse pour fracture vertébrale","Lavage-débridement"]
   }
 };
+// Motifs proposés pour un patient hospitalisé non opéré (modifiables à la saisie)
+const MOTIFS=["Fracture du col du fémur","Fracture pertrochantérienne","Fracture diaphysaire du fémur","Fracture diaphysaire du tibia","Fracture bimalléolaire","Fracture de l'extrémité distale du radius","Fracture de l'extrémité supérieure de l'humérus","Fracture vertébrale","Infection ostéo-articulaire","Chirurgie programmée"];
 /* Jetons : {d:nom} date · {n:nom} court · {t:nom} texte · {c:a|b} choix · {s:nom=a|b} texte avec suggestions · {J:nom} J calculé depuis la date "nom" · {e} accord féminin */
 const SECTIONS = [
   {id:"gen", title:"Sur le plan général", items:[
@@ -128,6 +130,14 @@ const SECTIONS = [
     {id:"deficit", v:["Pas de déficit sensitivo-moteur en aval","Déficit {t:description}"]},
     {id:"hemo", v:["Hémodynamique stable, apyrétique"]},
     {id:"confusion", v:["Pas de confusion","Confusion"]}
+  ]},
+  {id:"pre", title:"Préopératoire :", preop:true, items:[ // seulement tant que le patient n'est pas opéré
+    {id:"decision", v:["En attente d'une date de bloc","Traitement conservateur, pas d'intervention prévue"]},
+    {id:"bilanpre", v:["Bilan préopératoire fait","Bilan préopératoire à faire"], mission:{1:"Prescrire bilan préopératoire"}},
+    {id:"anesth", v:["Consultation d'anesthésie faite","Consultation d'anesthésie à faire"], mission:{1:"Demander consultation d'anesthésie"}},
+    {id:"anticoag", v:["Pas d'anticoagulant ni d'antiagrégant","Anticoagulant / antiagrégant arrêté le {d:date}","Anticoagulant / antiagrégant poursuivi"]},
+    {id:"immo", v:["Immobilisation en place","Traction en place"]},
+    {id:"jeun", v:["À jeun pour le bloc"]}
   ]},
   {id:"inf", title:"Sur le plan infectieux :", septic:true, items:[
     {id:"prel", v:["Prélèvements per-opératoires du {d:date} : en cours","Prélèvements per-opératoires du {d:date} : stériles","Prélèvements per-opératoires du {d:date} : positifs à {m:germe(s)=S. aureus (SAMS)|S. aureus résistant à la méticilline (SARM)|Staphylocoque à coagulase négative (S. epidermidis)|Streptocoque|Entérobactérie (E. coli, Klebsiella…)}"]},
@@ -161,6 +171,7 @@ const SECTIONS = [
   ]}
 ];
 const QUICK=["Demander avis","Prescrire bilan","Prescrire radio de contrôle","Appeler la famille","Demande de SSR","Revoir le pansement","Ordonnance de sortie"];
+const POSTOP=new Set(["pansref","cicatrice","radiopo"]); // choix masqués avant l'opération
 const ITEM = {}; SECTIONS.forEach(s=>s.items.forEach(it=>ITEM[it.id]=it));
 
 /* ================= Données ================= */
@@ -229,9 +240,11 @@ function getMot(p, day, create){
 function baseMot(p,day){
   const mots=p.mots||{};
   const prev=Object.keys(mots).filter(d=>d<day).sort().pop();
-  if(p.base&&(!prev||p.baseFor===day)) return JSON.parse(JSON.stringify(p.base)); // base reçue (invité, ou reprise de la visite d'un autre interne)
+  if(p.base&&(!prev||p.baseFor===day)) {const b=JSON.parse(JSON.stringify(p.base)); if(b.sel&&!isPreop(p,day)) dropPre(b); return b} // base reçue (invité, ou reprise de la visite d'un autre interne)
   let m = prev? JSON.parse(JSON.stringify(mots[prev])) : {sel:{},f:{},sf:{},free:""};
   m.sel=m.sel||{};m.f=m.f||{};m.sf=m.sf||{}; delete m.t; delete m.by;
+  delete m.sel.jeun; // vrai seulement le jour même
+  if(!isPreop(p,day)) dropPre(m);
   if(prev){ // décalage automatique « pansement refait »
     const gap=dayDiff(prev,day);
     const opts=["aujourd'hui","hier","avant-hier"];
@@ -263,14 +276,36 @@ function fill(tpl,vals,p,day){
   });
   return out.replace(/ +,/g,",").replace(/  +/g," ");
 }
+/* Une ligne de p.ops est soit une hospitalisation sans opération (motif), soit une intervention,
+   faite ou encore prévue (prevu, ou date à venir). */
+const COTE={D:" à droite",G:" à gauche",B:" bilatérale"};
+const isPlanned=(o,day)=>!o.motif&&(!!o.prevu||!!o.date&&o.date>day);
+const sortOps=ops=>ops.sort((a,b)=>(a.date||"9999").localeCompare(b.date||"9999")||(b.motif?1:0)-(a.motif?1:0));
+function curOp(p,day){return (p.ops||[]).filter(o=>!isPlanned(o,day)).pop()} // ce qui donne le J+N
+function planOp(p,day){return (p.ops||[]).find(o=>isPlanned(o,day))}
+function isPreop(p,day){return !!(p.ops||[]).length&&!p.ops.some(o=>!o.motif&&!isPlanned(o,day))}
+function dropPre(m){SECTIONS.filter(s=>s.preop).forEach(s=>{s.items.forEach(it=>{delete m.sel[it.id]}); if(m.sf) delete m.sf[s.id]})}
+function planWhen(o,day){if(!o.date) return "(date à définir)"; const n=dayDiff(day,o.date); return n===0?"aujourd'hui":n===1?"demain":"le "+fr(o.date)}
+// Résumé court (liste, haut du mot)
+function opSummary(p,day){
+  const c=curOp(p,day), pl=planOp(p,day), r=[];
+  if(pl) r.push(`Bloc ${planWhen(pl,day)}${c&&c.label?"":" : "+pl.label}`); // d'abord : la ligne est coupée dans la liste
+  if(c) r.push(`J${c.date?dayDiff(c.date,day):"…"} ${c.motif?"hospit."+(c.label?" · "+c.label:""):c.label}`);
+  return r.join(" · ");
+}
+function opLine(o){ // fiche et récap
+  const c=o.cote?" ("+{D:"droit",G:"gauche",B:"bilatéral"}[o.cote]+")":"";
+  return {t:o.motif?"Hospitalisation"+(o.label?" : "+o.label:""):o.label,c};
+}
 function header(p,day){
-  const lines=[];
+  const lines=[], plan=[];
   (p.ops||[]).forEach(o=>{
+    const cote=COTE[o.cote]||"";
+    if(isPlanned(o,day)) return plan.push(`Intervention prévue ${o.date?"le "+fr(o.date):"(date à définir)"} : ${o.label}${cote}`);
     const j=o.date?dayDiff(o.date,day):"…";
-    const cote=o.cote?{"D":" à droite","G":" à gauche","B":" bilatérale"}[o.cote]:"";
-    lines.push(`J${j} ${o.motif?"d'hospitalisation pour "+o.label:"de "+lc(o.label)}${cote}`);
+    lines.push(`J${j} ${o.motif?"d'hospitalisation"+(o.label?" pour "+lc(o.label):""):"de "+lc(o.label)}${cote}`);
   });
-  return lines.reverse().join("\n");
+  return [...lines.reverse(),...plan].join("\n");
 }
 function lc(s){return s && !/^[A-Z]{2}/.test(s)? s[0].toLowerCase()+s.slice(1):s}
 function motText(p,day,withId){
@@ -280,6 +315,7 @@ function motText(p,day,withId){
   const h=header(p,day); if(h) parts.push(h);
   SECTIONS.forEach(s=>{
     if(s.septic && !p.septique) return;
+    if(s.preop && !isPreop(p,day)) return;
     const lines=[];
     s.items.forEach(it=>{const v=m.sel[it.id]; if(v!==undefined&&it.v[v]!==undefined) lines.push(fill(it.v[v],(m.f[it.id]||{}),p,day));});
     const sf=(m.sf[s.id]||"").trim(); if(sf) lines.push(sf);
@@ -368,10 +404,10 @@ function renderList(){
   h+=`<div class="plist">`;
   ps.forEach(p=>{
     const st=status(p,DAY);
-    const o=(p.ops||[])[p.ops.length-1];
+    const o=(p.ops||[]).length, pl=planOp(p,DAY);
     const mis=(p.missions||[]).filter(m=>!m.done).length;
     h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${!p.nom?' <span class="mute">(nom à compléter)</span>':""}${p.sortie?' <span class="badge b-mis">sortie</span>':""}${p.septique?' <span class="badge b-sep">sept.</span>':""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
-      <div class="sub">${o?`J${o.date?dayDiff(o.date,DAY):"…"} ${esc(o.label)}`:'<span style="color:#b3541e">⚠️ Intervention / date à renseigner</span>'}${p.mots&&p.mots[DAY]&&p.mots[DAY].by&&p.mots[DAY].by!==USER?` · <i>par ${esc(p.mots[DAY].by)}</i>`:""}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
+      <div class="sub">${o?(pl&&pl.date&&pl.date<=DAY?`<span style="color:#b3541e">${esc(opSummary(p,DAY))}</span>`:esc(opSummary(p,DAY))):`<span style="color:#b3541e">⚠️ ${GUEST?"Intervention pas encore renseignée par l'interne":"Opéré(e) ou non : à renseigner"}</span>`}${p.mots&&p.mots[DAY]&&p.mots[DAY].by&&p.mots[DAY].by!==USER?` · <i>par ${esc(p.mots[DAY].by)}</i>`:""}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
   });
   h+=`</div>`;
   app.innerHTML=h;
@@ -399,9 +435,10 @@ async function shareFile(name,body){
 
 /* ---------- Patient : mot du jour ---------- */
 const ILAB={douleur:"Douleur",mollets:"Mollets",pansement:"Pansement",pansref:"Réfection du pansement",cicatrice:"Cicatrice",deficit:"Neurologique",hemo:"Hémodynamique",confusion:"Confusion",
+ decision:"Décision",bilanpre:"Bilan préopératoire",anesth:"Anesthésie",anticoag:"Anticoagulants",immo:"Immobilisation",jeun:"À jeun",
  prel:"Prélèvements",atb:"Antibiothérapie",avisinf:"Avis infectiologique",evol:"Évolution",voie:"Voie d'abord",hb:"Hémoglobine",crp:"CRP / inflammation",rein:"Fonction rénale",iono:"Ionogramme",transf:"Transfusion",pasbilan:"Prochain bilan",
  radiopo:"Radio post-op",radioctl:"Radio de contrôle",autreimg:"Autre imagerie",lever:"Lever",progres:"Progression",transit:"Transit / miction",fievre:"Fièvre",avis:"Avis",sortie:"Sortie"};
-const SHORT={gen:"Général",inf:"Infectieux",bio:"Biologie",img:"Imagerie",reed:"Rééduc",aut:"Autres"};
+const SHORT={gen:"Général",pre:"Pré-op",inf:"Infectieux",bio:"Biologie",img:"Imagerie",reed:"Rééduc",aut:"Autres"};
 let STEP={pid:null,i:0};
 function renderPatient(p){
   if(!p) return go({name:"list"});
@@ -409,15 +446,19 @@ function renderPatient(p){
   setHeader(`${p.chambre?p.chambre+" · ":""}${pname(p)}`,{name:"list"});
   if(GUEST) $("#hdr").innerHTML=""; else {$("#hdr").innerHTML=`<button id="bed">Fiche</button>`; $("#bed").onclick=()=>go({name:"edit",id:p.id});}
   const m=getMot(p,DAY,true);
-  const steps=[...SECTIONS.map(s=>({k:s.id,t:SHORT[s.id],s})),{k:"infos",t:"Infos +"},{k:"mis",t:"Missions"},{k:"prev",t:"Aperçu"}];
+  const preop=isPreop(p,DAY), pl=planOp(p,DAY);
+  const steps=[...SECTIONS.filter(s=>!s.preop||preop).map(s=>({k:s.id,t:SHORT[s.id],s})),{k:"infos",t:"Infos +"},{k:"mis",t:"Missions"},{k:"prev",t:"Aperçu"}];
   if(STEP.i>=steps.length) STEP.i=0;
   const cur=steps[STEP.i];
   const has=st=>{if(st.s){if(st.s.septic&&!p.septique)return false;return st.s.items.some(it=>m.sel[it.id]!==undefined)||!!(m.sf[st.s.id]||"").trim()}
     if(st.k==="infos")return !!(m.free||"").trim(); if(st.k==="mis")return (p.missions||[]).some(x=>!x.done); return false};
   let h=`<div class="steps" id="steps">${steps.map((st,i)=>`<button class="step${i===STEP.i?" cur":""}${has(st)?" has":""}${st.k==="inf"&&p.septique?" sep":""}" data-step="${i}">${st.t}</button>`).join("")}</div>`;
-  if(!GUEST&&!(p.ops||[]).length) h+=`<div class="card" style="border:2px solid #d9822b;background:#fff8ef;padding:10px 12px"><b>Intervention et date à renseigner</b><div class="mute" style="margin:2px 0 8px">Pour calculer le J+N en tête du mot.</div>
-    <div class="row"><button class="btn sm pri" id="qop" style="flex:1">Opéré(e) : intervention</button><button class="btn sm" id="qhosp" style="flex:1">Non opéré(e)</button></div></div>`;
-  else if(!GUEST&&STEP.i===0){const o=p.ops[p.ops.length-1]; h+=`<div class="mute" style="margin:2px 4px 8px">J${o.date?dayDiff(o.date,DAY):"…"} · ${esc(o.label)} <button class="link" id="qedit" style="display:inline;padding:0">modifier</button></div>`}
+  if(!GUEST&&!(p.ops||[]).length) h+=`<div class="card" style="border:2px solid #d9822b;background:#fff8ef;padding:10px 12px"><b>Où en est ce patient ?</b><div class="mute" style="margin:2px 0 8px">Pour écrire la première ligne du mot (J+N).</div>
+    <div class="row"><button class="btn sm pri" data-qop="op" style="flex:1">Opéré(e)</button><button class="btn sm" data-qop="plan" style="flex:1">Bloc prévu</button><button class="btn sm" data-qop="hosp" style="flex:1">Non opéré(e)</button></div></div>`;
+  else if(!GUEST&&pl&&pl.date&&pl.date<=DAY) h+=`<div class="card" style="border:2px solid #d9822b;background:#fff8ef;padding:10px 12px"><b>Bloc prévu ${pl.date===DAY?"aujourd'hui":"le "+fr(pl.date)}</b><div class="mute" style="margin:2px 0 8px">${esc(pl.label)}</div>
+    <div class="row"><button class="btn sm pri" id="qdone" style="flex:1">Opéré(e) ✓</button><button class="btn sm" id="qlater" style="flex:1">Reporté / modifier</button></div></div>`;
+  else if(!GUEST&&STEP.i===0){ h+=`<div class="mute" style="margin:2px 4px 8px">${esc(opSummary(p,DAY))} <button class="link" id="qedit" style="display:inline;padding:0">modifier</button></div>`;
+    if(preop) h+=`<div class="row" style="margin:0 0 10px">${pl?`<button class="btn sm" id="qdone" style="flex:1">Opéré(e) ✓</button><button class="btn sm" id="qlater" style="flex:1">Changer la date du bloc</button>`:`<button class="btn sm" data-qop="plan" style="flex:1">Bloc prévu</button><button class="btn sm" data-qop="op" style="flex:1">Opéré(e)</button>`}</div>`; }
   if(m.copiedFrom&&STEP.i===0) h+=`<div class="mute" style="margin:2px 4px 10px">Repris du mot du ${fr(m.copiedFrom)} : ne modifiez que ce qui a changé.</div>`;
   h+=`<div class="pane">`;
   if(cur.s){
@@ -430,6 +471,7 @@ function renderPatient(p){
       if(ht.length) h+=`<div class="it"><div class="il">Date du dernier bilan</div><div class="fields" style="margin:0;padding:0">${fieldsHTML(s.title,"_h"+s.id,m.f["_h"+s.id]||{})}</div></div>`;
       s.items.forEach(it=>{
         const sel=m.sel[it.id];
+        if(preop&&POSTOP.has(it.id)&&sel===undefined) return;
         h+=`<div class="it${sel!==undefined?" set":""}"><div class="il">${esc(ILAB[it.id]||"")}</div><div class="chips">`;
         it.v.forEach((v,i)=>h+=`<button class="chip${sel===i?" on":""}" data-it="${it.id}" data-v="${i}">${esc(label(v,p))}</button>`);
         h+=`</div>`;
@@ -455,8 +497,11 @@ function renderPatient(p){
   const goStep=i=>{STEP.i=i;renderPatient(p);window.scrollTo(0,0)};
   app.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>goStep(+b.dataset.step));
   if($("#bnextstep")) $("#bnextstep").onclick=()=>goStep(STEP.i+1);
-  if($("#qop")) $("#qop").onclick=()=>go({name:"edit",id:p.id,op:"op"});
-  if($("#qhosp")) $("#qhosp").onclick=()=>go({name:"edit",id:p.id,op:"hosp"});
+  app.querySelectorAll("[data-qop]").forEach(b=>b.onclick=()=>go({name:"edit",id:p.id,op:b.dataset.qop}));
+  if($("#qdone")) $("#qdone").onclick=()=>{ // le bloc prévu a eu lieu
+    delete pl.prevu; if(!pl.date||pl.date>DAY) pl.date=DAY; sortOps(p.ops); p.opsT=Date.now(); STEP={pid:p.id,i:0};
+    save(); renderPatient(p); window.scrollTo(0,0); toast(`Opéré(e) le ${fr(pl.date)}`)};
+  if($("#qlater")) $("#qlater").onclick=()=>go({name:"edit",id:p.id,op:"plan",idx:p.ops.indexOf(pl)});
   if($("#qedit")) $("#qedit").onclick=()=>go({name:"edit",id:p.id});
   if($("#sepon")) $("#sepon").onclick=()=>{p.septique=true;save();renderPatient(p)};
   if($("#sepoff")) $("#sepoff").onclick=()=>{p.septique=false;save();renderPatient(p)};
@@ -509,7 +554,7 @@ function renderMis(p){
   const el=$("#mlist"); const ms=(p.missions||[]).filter(x=>!x.done||x.doneOn===DAY);
   el.innerHTML=ms.length?ms.map(x=>`<div class="row" style="align-items:center"><label class="mis${x.done?" done":""}" style="flex:1"><input type="checkbox" data-m="${x.id}" ${x.done?"checked":""}><span>${esc(x.text)} <span class="mute">(${fr(x.date)})</span></span></label><button class="btn sm" data-mdel="${x.id}" title="Supprimer" style="padding:4px 10px">✕</button></div>`).join(""):`<div class="mute">Aucune mission en cours.</div>`;
   el.querySelectorAll("[data-mdel]").forEach(b=>b.onclick=()=>{p.missions=p.missions.filter(y=>y.id!==b.dataset.mdel);save();toast("Mission supprimée");view.name==="missions"?renderMissions():renderMis(p)});
-  el.querySelectorAll("[data-m]").forEach(c=>c.onchange=()=>{const x=p.missions.find(y=>y.id===c.dataset.m);x.done=c.checked;x.doneOn=c.checked?DAY:null;save();renderMis(p)});
+  el.querySelectorAll("[data-m]").forEach(c=>c.onchange=()=>{const x=p.missions.find(y=>y.id===c.dataset.m);x.done=c.checked;x.doneOn=c.checked?DAY:null;save();view.name==="missions"?renderMissions():renderMis(p)});
 }
 function renderMissions(){
   setHeader("Missions du jour"); $("#hdr").innerHTML="";
@@ -530,60 +575,86 @@ function renderEdit(p){
   const draw=()=>{
     let h=`<div class="card"><div class="row"><label style="flex:1">Chambre<br><input id="ch" value="${esc(p.chambre)}" inputmode="numeric" style="width:100%"></label></div><div class="row" style="margin-top:8px"><label style="flex:1">Nom<br><input id="nom" value="${esc(p.nom||"")}" style="width:100%" autocapitalize="characters"></label><label style="flex:1">Prénom<br><input id="pre" value="${esc(p.prenom||"")}" style="width:100%" autocapitalize="words"></label></div>
       <div class="row" style="margin-top:8px"><span class="mute">Sexe</span>${["M","F"].map(s=>`<button class="chip sm${p.sexe===s?" on":""}" data-sx="${s}">${s==="M"?"Homme":"Femme"}</button>`).join("")}</div></div>`;
-    h+=`<div class="card"><h2>Interventions</h2>`;
-    p.ops.forEach((o,i)=>{h+=`<div class="item"><div><b>${o.motif?"Hospitalisation : ":""}${esc(o.label)}</b>${o.cote?" ("+{D:"droit",G:"gauche",B:"bilatéral"}[o.cote]+")":""}</div><div class="mute">${o.motif?"Entrée":"Opéré"} le ${o.date?frFull(o.date):"…"} · J${o.date?dayDiff(o.date,DAY):"…"}</div><button class="btn sm danger" data-del="${i}">Retirer</button></div>`});
-    h+=`<div id="opform"></div><div class="row" style="margin-top:8px"><button class="btn sm" id="addop">+ Intervention</button><button class="btn sm" id="addhosp">+ Patient non opéré</button></div></div>`;
+    h+=`<div class="card"><h2>Hospitalisation et interventions</h2>`;
+    p.ops.forEach((o,i)=>{const l=opLine(o), pv=isPlanned(o,DAY); h+=`<div class="item"><div><b>${esc(l.t)}</b>${l.c}</div><div class="mute">${pv?`Bloc prévu ${o.date?"le "+frFull(o.date):"(date à définir)"}`:`${o.motif?"Entrée":"Opéré"} le ${o.date?frFull(o.date):"…"} · J${o.date?dayDiff(o.date,DAY):"…"}`}</div><div class="row" style="margin-top:4px"><button class="btn sm" data-mod="${i}">Modifier</button><button class="btn sm danger" data-del="${i}">Retirer</button></div></div>`});
+    h+=`<div id="opform"></div>${F?"":`<div class="row" style="margin-top:8px"><button class="btn sm" data-add="op">+ Opéré(e)</button><button class="btn sm" data-add="plan">+ Bloc prévu</button><button class="btn sm" data-add="hosp">+ Non opéré(e)</button></div>`}</div>`;
     if(!isNew) h+=`<div class="card"><h2>Sortie</h2><div class="row"><input type="date" id="sortie" value="${esc(p.sortie||"")}"><button class="btn sm" id="sortieAuj">Sort aujourd'hui</button></div><div class="mute" style="margin-top:4px">Le patient disparaît de la liste après sa date de sortie mais reste dans le récap de la semaine.</div></div>
       <div class="card"><button class="btn danger" id="delp">Supprimer ce patient</button></div>`;
     app.innerHTML=h;
     $("#ch").oninput=e=>p.chambre=e.target.value.trim(); $("#nom").oninput=e=>{p.nom=e.target.value.trim().toUpperCase();p.ini=initials(p.nom,p.prenom)}; $("#pre").oninput=e=>{p.prenom=e.target.value.trim();p.ini=initials(p.nom,p.prenom)};
     app.querySelectorAll("[data-sx]").forEach(b=>b.onclick=()=>{p.sexe=b.dataset.sx;draw()});
-    app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{p.ops.splice(+b.dataset.del,1);draw()});
-    $("#addop").onclick=()=>opForm(false); $("#addhosp").onclick=()=>opForm(true);
+    app.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{p.ops.splice(+b.dataset.del,1);opsChanged=true;F=null;draw()});
+    app.querySelectorAll("[data-add]").forEach(b=>b.onclick=()=>{F=newForm(b.dataset.add);F.touched=true;draw()});
+    app.querySelectorAll("[data-mod]").forEach(b=>b.onclick=()=>{F=editForm(+b.dataset.mod);draw()});
     if(!isNew){
       $("#sortie").onchange=e=>p.sortie=e.target.value||null; $("#sortieAuj").onclick=()=>{p.sortie=iso(new Date(Date.now()+864e5));commit();go({name:"list"});toast("Sortie enregistrée")};
       $("#delp").onclick=()=>{if(confirm("Supprimer définitivement ce patient et ses mots ?")){DB.patients=DB.patients.filter(x=>x.id!==p.id);save();go({name:"list"})}};
     }
-    if(isNew&&!p.ops.length) opForm(false);
-    else if(quick&&!p.ops.length) opForm(quick==="hosp");
+    if(F) drawForm();
   };
-  const quick=view.op;
-  const opForm=(hosp)=>{
-    const f=$("#opform"); let cat="Urgences",sub="Membre inférieur",o={label:"",date:DAY,cote:""};
-    const d2=()=>{
-      let h=`<div class="card" style="background:#f9fbfd;margin-top:8px">`;
-      if(hosp) h+=`<label>Motif d'hospitalisation<br><input id="olab" style="width:100%" value="${esc(o.label)}"></label>`;
-      else{
-        h+=`<div class="tabs">${Object.keys(INTERV).map(c=>`<button class="chip sm${c===cat?" on":""}" data-cat="${c}">${c==="Froid"?"Froid (programmé)":c}</button>`).join("")}</div>
-          <div class="tabs">${Object.keys(INTERV[cat]).map(c=>`<button class="chip sm${c===sub?" on":""}" data-sub="${c}">${c.replace("Membre ","Mb ").replace("inférieur","inf").replace("supérieur","sup")}</button>`).join("")}</div>
-          <div class="list">${[...INTERV[cat][sub],...(DB.custom||[]).filter(c=>c.cat===cat&&c.sub===sub).map(c=>c.label)].map(l=>`<button class="chip opt${o.label===l?" on":""}" data-l="${esc(l)}">${esc(l)}</button>`).join("")}</div>
-          <label class="mute">Intitulé (modifiable)<br><input id="olab" style="width:100%" value="${esc(o.label)}" placeholder="Choisir ci-dessus ou écrire"></label>
-          <div class="row" style="margin-top:6px"><span class="mute">Côté</span>${[["","—"],["D","Droit"],["G","Gauche"],["B","Bilatéral"]].map(([k,t])=>`<button class="chip sm${o.cote===k?" on":""}" data-co="${k}">${t}</button>`).join("")}</div>`;
-      }
-      h+=`<label class="mute">${hosp?"Date d'entrée":"Date d'opération"}<br><input type="date" id="odate" value="${o.date}"></label>
-        <div class="row" style="margin-top:8px"><button class="btn pri sm" id="okop">Valider</button><button class="btn sm" id="xop">Annuler</button></div></div>`;
-      f.innerHTML=h;
-      f.querySelectorAll("[data-cat]").forEach(b=>b.onclick=()=>{cat=b.dataset.cat;d2()});
-      f.querySelectorAll("[data-sub]").forEach(b=>b.onclick=()=>{sub=b.dataset.sub;d2()});
-      f.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{o.label=b.dataset.l;d2()});
-      f.querySelectorAll("[data-co]").forEach(b=>b.onclick=()=>{o.cote=b.dataset.co;d2()});
-      $("#olab").oninput=e=>o.label=e.target.value; $("#odate").onchange=e=>o.date=e.target.value;
-      $("#xop").onclick=()=>f.innerHTML="";
-      $("#okop").onclick=()=>{
-        o.label=o.label.trim(); if(!o.label) return toast("Intitulé manquant");
-        if(hosp) o.motif=true;
-        else if(!Object.values(INTERV).some(c=>Object.values(c).some(l=>l.includes(o.label)))&&!(DB.custom||[]).some(c=>c.label===o.label)){(DB.custom=DB.custom||[]).push({cat,sub,label:o.label})}
-        p.ops.push(o); p.ops.sort((a,b)=>(a.date||"").localeCompare(b.date||""));
-        if(quick&&!isNew){commit();toast("Enregistré");return go({name:"patient",id:p.id})} // saisie rapide depuis le mot : retour direct
-        draw();
-      };
-    };
-    d2();
+  // Formulaire en cours : gardé quand la fiche se redessine. mode : op (opéré), plan (bloc prévu), hosp (non opéré)
+  const quick=!isNew&&view.op; let opsChanged=false;
+  const newForm=mode=>{const h=p.ops.find(o=>o.motif); return {mode,cat:"Urgences",sub:"Membre inférieur",idx:-1,touched:false,o:{label:"",date:mode==="plan"?nextDay(DAY):DAY,cote:mode!=="hosp"&&h&&h.cote||""}}};
+  const editForm=i=>{
+    const o={...p.ops[i]}, f={mode:o.motif?"hosp":isPlanned(o,DAY)?"plan":"op",cat:"Urgences",sub:"Membre inférieur",idx:i,touched:true,o};
+    Object.keys(INTERV).forEach(c=>Object.keys(INTERV[c]).forEach(b=>{if([...INTERV[c][b],...(DB.custom||[]).filter(x=>x.cat===c&&x.sub===b).map(x=>x.label)].includes(o.label)){f.cat=c;f.sub=b}}));
+    return f;
   };
-  const commit=()=>{const i=DB.patients.findIndex(x=>x.id===p.id); if(i<0)DB.patients.push(p); else DB.patients[i]=p; save()};
+  let F=quick?(view.idx>=0&&p.ops[view.idx]?editForm(view.idx):newForm(quick)):isNew?newForm("op"):null;
+  if(quick) F.touched=true;
+  const drawForm=()=>{
+    const f=$("#opform"), o=F.o, hosp=F.mode==="hosp", {cat,sub}=F;
+    let h=`<div class="card" style="background:#f9fbfd;margin-top:8px"><div class="tabs">${[["op","Opéré(e)"],["plan","Bloc prévu"],["hosp","Non opéré(e)"]].map(([k,t])=>`<button class="chip sm${F.mode===k?" on":""}" data-mode="${k}">${t}</button>`).join("")}</div>`;
+    if(hosp) h+=`<div class="chips">${MOTIFS.map(l=>`<button class="chip sm${o.label===l?" on":""}" data-l="${esc(l)}">${esc(l)}</button>`).join("")}</div>
+      <label class="mute">Motif d'hospitalisation (modifiable, facultatif)<br><input id="olab" style="width:100%" value="${esc(o.label)}" placeholder="Choisir ci-dessus ou écrire"></label>`;
+    else h+=`<div class="tabs">${Object.keys(INTERV).map(c=>`<button class="chip sm${c===cat?" on":""}" data-cat="${c}">${c==="Froid"?"Froid (programmé)":c}</button>`).join("")}</div>
+      <div class="tabs">${Object.keys(INTERV[cat]).map(c=>`<button class="chip sm${c===sub?" on":""}" data-sub="${c}">${c.replace("Membre ","Mb ").replace("inférieur","inf").replace("supérieur","sup")}</button>`).join("")}</div>
+      <div class="list">${[...INTERV[cat][sub],...(DB.custom||[]).filter(c=>c.cat===cat&&c.sub===sub).map(c=>c.label)].map(l=>`<button class="chip opt${o.label===l?" on":""}" data-l="${esc(l)}">${esc(l)}</button>`).join("")}</div>
+      <label class="mute">Intitulé (modifiable)<br><input id="olab" style="width:100%" value="${esc(o.label)}" placeholder="Choisir ci-dessus ou écrire"></label>`;
+    h+=`<div class="row" style="margin-top:6px"><span class="mute">Côté</span>${[["","—"],["D","Droit"],["G","Gauche"],["B","Bilatéral"]].map(([k,t])=>`<button class="chip sm${(o.cote||"")===k?" on":""}" data-co="${k}">${t}</button>`).join("")}</div>
+      <label class="mute">${hosp?"Date d'entrée":F.mode==="plan"?"Date prévue (vide si pas encore fixée)":"Date d'opération"}<br><input type="date" id="odate" value="${o.date||""}"></label>
+      <div class="row" style="margin-top:8px"><button class="btn pri sm" id="okop">Valider</button><button class="btn sm" id="xop">Annuler</button></div></div>`;
+    f.innerHTML=h;
+    const on=(sel,fn)=>f.querySelectorAll(sel).forEach(b=>b.onclick=()=>{F.touched=true;fn(b.dataset);drawForm()});
+    on("[data-mode]",d=>{ if(d.mode===F.mode) return;
+      if((d.mode==="hosp")!==hosp) o.label=""; // un motif n'est pas une intervention
+      if(d.mode==="plan"&&(!o.date||o.date<=DAY)) o.date=nextDay(DAY); else if(d.mode!=="plan"&&(!o.date||o.date>DAY)) o.date=DAY;
+      F.mode=d.mode; });
+    on("[data-cat]",d=>F.cat=d.cat); on("[data-sub]",d=>F.sub=d.sub); on("[data-l]",d=>o.label=d.l); on("[data-co]",d=>o.cote=d.co);
+    $("#olab").oninput=e=>{o.label=e.target.value;F.touched=true}; $("#odate").onchange=e=>{o.date=e.target.value;F.touched=true};
+    $("#xop").onclick=()=>{if(quick) return go({name:"patient",id:view.id}); F=null;draw()};
+    $("#okop").onclick=()=>{ if(!applyForm()) return;
+      if(!isNew){commit();toast("Enregistré")}
+      if(quick) return go({name:"patient",id:view.id}); // saisie rapide depuis le mot : retour direct
+      draw(); };
+  };
+  const applyForm=()=>{ // ajoute (ou corrige) la ligne en cours de saisie ; false s'il manque quelque chose
+    const o=F.o, hosp=F.mode==="hosp"; o.label=(o.label||"").trim();
+    if(!hosp&&!o.label){toast("Choisissez l'intervention");return false}
+    if(F.mode!=="plan"&&!o.date){toast(hosp?"Date d'entrée manquante":"Date d'opération manquante");return false}
+    if(hosp&&o.date>DAY){toast("La date d'entrée est dans le futur");return false}
+    delete o.motif; delete o.prevu;
+    if(hosp) o.motif=true; else if(F.mode==="plan"||o.date>DAY) o.prevu=true;
+    if(!hosp&&!Object.values(INTERV).some(c=>Object.values(c).some(l=>l.includes(o.label)))&&!(DB.custom||[]).some(c=>c.label===o.label)) (DB.custom=DB.custom||[]).push({cat:F.cat,sub:F.sub,label:o.label});
+    if(F.idx>=0) p.ops[F.idx]=o;
+    else { // opéré d'un bloc qui était prévu : la prévision est remplacée
+      if(F.mode==="op"&&!o.prevu) p.ops=p.ops.filter(x=>!(x.prevu&&x.label===o.label));
+      p.ops.push(o); }
+    sortOps(p.ops); opsChanged=true; F=null; return true;
+  };
+  const commit=()=>{ // n'écrit que les champs de la fiche : le mot a pu être mis à jour entre-temps par un invité
+    if(opsChanged) p.opsT=Date.now();
+    const live=isNew?null:DB.patients.find(x=>x.id===view.id)||DB.patients.find(x=>x.id===p.id);
+    if(!live){DB.patients.push(p);save();return p.id}
+    ["chambre","nom","prenom","ini","sexe"].forEach(k=>live[k]=p[k]);
+    if(opsChanged){live.ops=JSON.parse(JSON.stringify(p.ops));live.opsT=p.opsT;STEP={pid:null,i:0}}
+    if(p.sortie!==sortie0){if(p.sortie) live.sortie=p.sortie; else delete live.sortie}
+    save(); return live.id;
+  };
+  const sortie0=p.sortie;
   draw();
   bar.innerHTML=`<button class="btn pri" id="bsave">Enregistrer</button>`;
-  $("#bsave").onclick=()=>{if(!p.chambre&&!p.nom) return toast("Chambre ou nom requis"); commit(); go({name:"patient",id:p.id})};
+  $("#bsave").onclick=()=>{if(!p.chambre&&!p.nom) return toast("Chambre ou nom requis"); if(F&&F.touched&&!applyForm()) return; go({name:"patient",id:commit()})};
 }
 
 
@@ -705,9 +776,9 @@ function findMatch(name,ch){
   return best;
 }
 function mergeRows(list){
-  list.forEach(r=>{const k=r.ch; const ex=SCAN.rows.find(x=>x.ch===k); if(!ex){
+  list.forEach(r=>{const k=r.ch; const ex=SCAN.rows.find(x=>k?x.ch===k:normN(x.name)===normN(r.name)); if(!ex){
     const known=findMatch(r.name,k);
-    r.known=known?known.id:null; r.moved=!!known&&String(known.chambre).toUpperCase()!==k; r.same=!!known&&!r.moved; r.on=!r.same; SCAN.rows.push(r);}});
+    r.known=known?known.id:null; r.moved=!!known&&!!k&&String(known.chambre).toUpperCase()!==k; r.same=!!known&&!r.moved; r.on=!r.same; SCAN.rows.push(r);}});
   SCAN.rows.sort((a,b)=>a.ch.localeCompare(b.ch,"fr",{numeric:true}));
 }
 function renderScan(){
@@ -720,7 +791,7 @@ function renderScan(){
     <div id="prog" class="mute" style="margin-top:6px">${SCAN.busy?"Lecture en cours…":SCAN.raw.length?SCAN.raw.length+" photo(s) lue(s).":""}</div></div>`;
   if(SCAN.rows.length){
     h+=`<div class="card"><h2>Patients trouvés (${SCAN.rows.length})</h2><div class="mute">Cochez ceux à ajouter ou mettre à jour. Corrigez si besoin.</div>`;
-    SCAN.rows.forEach((r,i)=>{h+=`<div class="row item"><input type="checkbox" data-on="${i}" ${r.on?"checked":""} style="width:22px;height:22px"><input data-ch="${i}" value="${esc(r.ch)}" style="width:70px"><input data-ini="${i}" value="${esc(r.name)}" style="flex:1;min-width:0"></div><div class="mute" style="margin:-4px 0 4px 30px">${r.same?"déjà suivi : mot de la veille repris":r.moved?"déjà suivi, change de chambre ("+esc(DB.patients.find(x=>x.id===r.known).chambre)+" → "+esc(r.ch)+")":"nouveau patient"}</div>`});
+    SCAN.rows.forEach((r,i)=>{h+=`<div class="row item"><input type="checkbox" data-on="${i}" ${r.on?"checked":""} style="width:22px;height:22px"><input data-ch="${i}" value="${esc(r.ch)}" style="width:70px"><input data-ini="${i}" value="${esc(r.name)}" style="flex:1;min-width:0"></div><div class="mute" style="margin:-4px 0 4px 30px">${r.same?"déjà suivi : mot de la veille repris":r.moved?"déjà suivi, change de chambre ("+esc(DB.patients.find(x=>x.id===r.known).chambre)+" → "+esc(r.ch)+")":"nouveau patient"}${r.ch?"":' · <span style="color:#b3541e">chambre non lue, à compléter</span>'}</div>`});
     h+=`</div>`;
     if(gone.length){h+=`<div class="card"><h2>Absents des photos</h2><div class="mute">Ils ne sont plus sur le plan : décochez ceux qui sont encore là.</div>`;gone.forEach(p=>h+=`<label class="row item"><input type="checkbox" data-gone="${p.id}" checked style="width:22px;height:22px"> Ch. ${esc(p.chambre)} · ${esc(pname(p))}</label>`);h+=`</div>`}
     h+=`<div class="card"><details><summary class="mute">Texte lu (vérification)</summary><pre class="mot">${esc(SCAN.raw.join("\n\n—\n\n"))}</pre></details></div>`;
@@ -750,14 +821,14 @@ function renderScan(){
   $("#sreset").onclick=()=>{SCAN={rows:[],raw:[],busy:false};renderScan()};
   $("#sok").onclick=()=>{
     let add=0,out=0; const tomorrow=iso(new Date(Date.now()+864e5));
-    SCAN.rows.filter(r=>r.on&&r.ch).forEach(r=>{
+    SCAN.rows.filter(r=>r.on&&(r.ch||r.name)).forEach(r=>{
       const nm=splitName(r.name);
       const cur=r.known&&DB.patients.find(x=>x.id===r.known);
-      if(cur){cur.chambre=r.ch; if(!cur.nom){cur.nom=nm.nom;cur.prenom=nm.prenom} return;}
+      if(cur){if(r.ch) cur.chambre=r.ch; if(!cur.nom){cur.nom=nm.nom;cur.prenom=nm.prenom} return;}
       DB.patients.push({id:uid(),chambre:r.ch,nom:nm.nom,prenom:nm.prenom,ini:initials(nm.nom,nm.prenom),sexe:r.sexe||"",ops:[],missions:[],mots:{},septique:false}); add++;
     });
     app.querySelectorAll("[data-gone]:checked").forEach(c=>{const p=DB.patients.find(x=>x.id===c.dataset.gone); if(p){p.sortie=DAY;out++}});
-    save(); SCAN={rows:[],raw:[],busy:false}; go({name:"list"}); afterScan(); toast(add?`${add} nouveau(x) : renseignez leur intervention en ouvrant chaque patient`:`${out} sorti(s)`);
+    save(); SCAN={rows:[],raw:[],busy:false}; go({name:"list"}); afterScan(); toast(add?`${add} nouveau(x) : ouvrez-les pour indiquer opéré, bloc prévu ou non opéré`:`${out} sorti(s)`);
   };
 }
 
@@ -781,7 +852,7 @@ async function loadRecap(){
     const map={}; j.jours.sort((a,b)=>a.jour.localeCompare(b.jour));
     j.jours.forEach(e=>{const recs={};(e.recs||[]).forEach(r=>{(recs[r.pid]=recs[r.pid]||{})[r.k]=r});
       e.meta.forEach(mp=>{const p=map[mp.id]=map[mp.id]||{id:mp.id,mots:{},missions:[]};
-        Object.assign(p,{chambre:mp.chambre,nom:mp.nom,prenom:mp.prenom,ini:mp.ini,sexe:mp.sexe,ops:mp.ops||[],septique:!!mp.septique}); delete p.sortie;
+        Object.assign(p,{chambre:mp.chambre,nom:mp.nom,prenom:mp.prenom,ini:mp.ini,sexe:mp.sexe,ops:mp.ops||[],opsT:mp.opsT||0,septique:!!mp.septique}); delete p.sortie;
         const r=recs[mp.id]||{}; if(r.m){p.mots[e.jour]=r.m.v.mot;p.septique=!!r.m.v.sep; if(r.m.v.mot.sel&&r.m.v.mot.sel.sortie===ITEM.sortie.exit) p.sortie=nextDay(e.jour)}
         if(r.x) p.missions=r.x.v; p.last=e.jour;})});
     const lastDay=j.jours[j.jours.length-1].jour;
@@ -803,7 +874,7 @@ function renderExport(){
     <div class="row"><label class="mute">Du<br><input type="date" id="rfrom" value="${REC.from}"></label><label class="mute">au<br><input type="date" id="rto" value="${REC.to}"></label></div>
     <div class="row" style="margin-top:8px"><button class="btn pri" id="rcopy" style="flex:1">Copier le récap</button><button class="btn" id="rfile" style="flex:1">Exporter vers Drive</button></div>
     <h3>Aperçu</h3><pre class="mot" id="rprev"></pre></div>`;
-  const upd=()=>{try{$("#rprev").textContent=recapText(REC.from,REC.to)||"Aucun patient sur cette période."}catch(e){console.error(e);$("#rprev").textContent="Erreur dans le récap : "+e.message}};
+  const upd=()=>{if(!$("#rprev")) return; try{$("#rprev").textContent=recapText(REC.from,REC.to)||"Aucun patient sur cette période."}catch(e){console.error(e);$("#rprev").textContent="Erreur dans le récap : "+e.message}};
   setTimeout(upd,0); loadRecap().then(upd);
   $("#xday").onchange=e=>{if(e.target.value){DAY=e.target.value;renderExport()}};
   $("#xcopy").onclick=()=>{const t=allText();t?copy(t):toast("Aucun mot ce jour")};
@@ -816,8 +887,8 @@ function motLines(p,day){const t=motText(p,day,false);return t?t.split("\n").map
 // Synthèse de la semaine : relit tous les mots et ne garde que ce qui a compté
 // (anomalies et leur évolution, valeurs biologiques, avis, imagerie, infectieux, rééducation, notes libres).
 const RC_ROUTINE=new Set(["douleur","mollets","pansement","cicatrice","deficit","hemo","confusion","transit","evol","iono"]);
-const RC_SKIP=new Set(["pansref","pasbilan","radiopo","lever"]);
-const RC_THEME={gen:"Général",inf:"Infectieux",bio:"Biologie",img:"Imagerie",reed:"Rééducation",aut:"Autres"};
+const RC_SKIP=new Set(["bilanpre","anesth","jeun","immo","pansref","pasbilan","radiopo","lever"]);
+const RC_THEME={gen:"Général",pre:"Préopératoire",inf:"Infectieux",bio:"Biologie",img:"Imagerie",reed:"Rééducation",aut:"Autres"};
 const RC_VAL={hb:"Hb",crp:"CRP",rein:"Créatinine"};
 // « A (le 10/12) → B (dès le 12/12) », en retirant le début commun (« Marche avec déambulateur sur 10 m → 20 m »)
 function chain(seq){
@@ -862,16 +933,16 @@ function weekFacts(p,from,to){
   return out;
 }
 function recapText(from,to){
-  const ps=(REC.list||DB.patients).filter(p=>{const ds=Object.keys(p.mots||{}).filter(d=>d>=from&&d<=to);return ds.length||(!p.sortie||p.sortie>from)&&(p.ops||[]).some(o=>o.date&&o.date<=to)})
+  const ps=(REC.list||DB.patients).filter(p=>{const ds=Object.keys(p.mots||{}).filter(d=>d>=from&&d<=to);return ds.length||(!p.sortie||p.sortie>from)&&(p.ops||[]).some(o=>o.prevu||o.date&&o.date<=to)})
     .sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
   if(!ps.length) return "";
   const out=[`RÉCAP DE LA SEMAINE DU ${frFull(from)} AU ${frFull(to)}\n${ps.length} patient${ps.length>1?"s":""}`];
   ps.forEach(p=>{ try{
     p.ops=p.ops||[]; p.missions=p.missions||[];
     const L=[`${plabel(p)}${p.septique?" – SEPTIQUE":""}`];
-    (p.ops||[]).forEach(o=>L.push(`${o.motif?"Hospitalisé pour ":""}${o.label}${o.cote?" ("+{D:"droit",G:"gauche",B:"bilatéral"}[o.cote]+")":""} le ${o.date?frFull(o.date):"…"}`));
+    (p.ops||[]).forEach(o=>{const c=opLine(o).c, e=p.sexe==="F"?"e":""; L.push(isPlanned(o,to)?`Intervention prévue ${o.date?"le "+frFull(o.date):"(date à définir)"} : ${o.label}${c}`:`${o.motif?`Hospitalisé${e}${o.label?" pour "+lc(o.label):""}`:o.label}${c} le ${o.date?frFull(o.date):"…"}`)});
     if(p.sortie&&p.sortie<=iso(new Date(new Date(to+"T12:00:00").getTime()+864e5))){const d=iso(new Date(new Date(p.sortie+"T12:00:00").getTime()-864e5));L.push(`Sorti${p.sexe==="F"?"e":""} le ${frFull(d)}`)}
-    else{const o=(p.ops||[])[p.ops.length-1]; L.push(`Toujours hospitalisé${p.sexe==="F"?"e":""}${o&&o.date?" (J"+dayDiff(o.date,to)+")":""}`)}
+    else{const o=curOp(p,to); L.push(`Toujours hospitalisé${p.sexe==="F"?"e":""}${isPreop(p,to)?", non opéré"+(p.sexe==="F"?"e":""):""}${o&&o.date?" (J"+dayDiff(o.date,to)+")":""}`)}
     L.push(...weekFacts(p,from,to));
     const ms=(p.missions||[]).filter(m=>m.date<=to&&(m.done?(m.doneOn||m.date)>=from:true));
     if(ms.length){L.push("Missions :");ms.forEach(m=>L.push(`  ${m.done?"✓ fait":"⏳ à faire"} : ${m.text} (${m.done&&m.doneOn?"le "+fr(m.doneOn):"depuis le "+fr(m.date)})`))}
@@ -969,7 +1040,7 @@ function noteCreated(p){ // un mot simplement ouvert (copie de la veille) n'est 
   const S=V.sent[p.id]=V.sent[p.id]||{}; if(!S.m) S.m=JSON.stringify(recOf(p,"m"));
 }
 function metaOf(){
-  return active().map(p=>({id:p.id,chambre:p.chambre,nom:p.nom,prenom:p.prenom,ini:p.ini,sexe:p.sexe,septique:!!p.septique,ops:p.ops||[],base:baseMot(p,DAY)}));
+  return active().map(p=>({id:p.id,chambre:p.chambre,nom:p.nom,prenom:p.prenom,ini:p.ini,sexe:p.sexe,septique:!!p.septique,ops:p.ops||[],opsT:p.opsT||0,base:baseMot(p,DAY)}));
 }
 function dirtyRecs(V){
   const out=[], now=Date.now();
@@ -1178,7 +1249,9 @@ async function prefillFromVeille(){
     if(!q) return;
     const r=recs[q.id]||{};
     if(q.id!==p.id&&!DB.patients.some(x=>x.id===q.id)){ if(view.id===p.id) view.id=q.id; p.id=q.id; } // même identité d'un jour à l'autre
-    if(!(p.ops||[]).length) p.ops=q.ops||[];
+    // intervention : la saisie la plus récente gagne (ex. opéré entre-temps, noté sur le téléphone d'un autre interne)
+    const lastSeen=Object.keys(p.mots||{}).sort().pop()||"";
+    if((q.ops||[]).length&&(!(p.ops||[]).length||(q.opsT||0)>(p.opsT||0)||(!q.opsT&&!p.opsT&&lastSeen<e.jour))){p.ops=q.ops;p.opsT=q.opsT||0}
     if(!p.sexe) p.sexe=q.sexe;
     p.septique=r.m?!!r.m.v.sep:!!q.septique;
     p.mots=p.mots||{};
@@ -1232,7 +1305,7 @@ async function packText(t){
     return "z"+btoa(b).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
   catch(e){return "t"+encodeURIComponent(t)}
 }
-const SECT_RE=/^(Sur le plan|Imagerie|Rééducation|Autres)/;
+const SECT_RE=/^(Sur le plan|Préopératoire :|Imagerie|Rééducation|Autres)/;
 async function dayHTML(day){
   const ps=DB.patients.filter(p=>(!p.sortie||p.sortie>=day)&&p.mots&&p.mots[day]).sort(byRoom);
   const dt=new Date(day+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
@@ -1245,14 +1318,14 @@ async function dayHTML(day){
     h+=`<hr><p style="font-size:14pt;color:#1f5f8b;margin-bottom:2pt"><b>Ch. ${esc(p.chambre||"–")} – ${esc(pexp(p))}</b>${p.septique?' <span style="color:#9b2c2c">· septique</span>':""}</p>
     <p style="margin-top:0"><a href="${esc(link)}" style="color:#1f5f8b"><b>📋 Copier ce mot</b></a> <span style="color:${col[st]}">· ${ST[st].t}</span></p>`;
     txt.split("\n\n").forEach((blk,bi)=>{const ls=blk.split("\n");
-      h+=`<p style="font-size:10.5pt;margin:4pt 0">`+ls.map((l,i)=>(bi===0&&i<ls.length&&/^J\d/.test(l))?`<b>${esc(l)}</b>`:(i===0&&SECT_RE.test(l))?`<u>${esc(l)}</u>`:esc(l)).join("<br>")+`</p>`});
+      h+=`<p style="font-size:10.5pt;margin:4pt 0">`+ls.map((l,i)=>(bi===0&&i<ls.length&&/^(J-?\d|Intervention prévue)/.test(l))?`<b>${esc(l)}</b>`:(i===0&&SECT_RE.test(l))?`<u>${esc(l)}</u>`:esc(l)).join("<br>")+`</p>`});
   }
   return h+`</body></html>`;
 }
 function recapHTML(from,to){
   const t=recapText(from,to).split("\n\n==========\n\n");
   let h=`<html><head><meta charset="utf-8"></head><body style="font-family:Arial"><p style="font-size:22pt;color:#1f5f8b;margin:0"><b>Récap de la semaine</b></p><p style="color:#6b7685">${t[0].replace(/\n/g," · ")} · par ${esc(USER)}</p>`;
-  t.slice(1).forEach(b=>{const ls=b.split("\n");h+=`<hr><p style="font-size:14pt;color:#1f5f8b;margin-bottom:2pt"><b>${esc(ls[0])}</b></p><p style="font-size:10.5pt">`+ls.slice(1).map(l=>/^(Général|Infectieux|Biologie|Imagerie|Rééducation|Autres|Notes|Missions) :/.test(l)?`<b>${esc(l)}</b>`:esc(l).replace(/^ {2}/,"&nbsp;&nbsp;&nbsp;&nbsp;")).join("<br>")+`</p>`});
+  t.slice(1).forEach(b=>{const ls=b.split("\n");h+=`<hr><p style="font-size:14pt;color:#1f5f8b;margin-bottom:2pt"><b>${esc(ls[0])}</b></p><p style="font-size:10.5pt">`+ls.slice(1).map(l=>/^(Général|Préopératoire|Infectieux|Biologie|Imagerie|Rééducation|Autres|Notes|Missions) :/.test(l)?`<b>${esc(l)}</b>`:esc(l).replace(/^ {2}/,"&nbsp;&nbsp;&nbsp;&nbsp;")).join("<br>")+`</p>`});
   return h+`</body></html>`;
 }
 
@@ -1291,7 +1364,7 @@ function renderMore(){
 }
 
 window.addEventListener("visibilitychange",()=>{if(!document.hidden&&DAY<today()&&view.name==="list"){DAY=today();render()}});
-const VERSION="2026-12-15 v24";
+const VERSION="2026-12-27 v25";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
