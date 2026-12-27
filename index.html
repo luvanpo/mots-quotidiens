@@ -192,6 +192,10 @@ let GUEST=(()=>{
   return g;
 })();
 let USER=GUEST?(GUEST.nom||null):(localStorage.getItem(CUR_KEY)||null);
+// Un téléphone neuf n'entre pas comme interne avec un simple prénom : il faut le code interne (ou le lien des co-internes).
+// Ce code écarte les invités des réglages ; il est lisible dans cette page publique, ce n'est donc pas une vraie protection.
+const INTERNE_CODE="482913", INTERNE_KEY="motsq_interne";
+const isInterne=()=>!!(localStorage.getItem(INTERNE_KEY)||localStorage.getItem(CUR_KEY)||profiles().length||localStorage.getItem("motsq_v1"));
 function dbKey(){return GUEST?"motsq_g_"+GUEST.code:"motsq_p_"+slug(USER)}
 function load(){if(!USER) return {patients:[],custom:[]}; try{const d=JSON.parse(localStorage.getItem(dbKey()))||{patients:[],custom:[]}; d.patients=(d.patients||[]).filter(p=>!p.demo); return d}catch(e){return {patients:[],custom:[]}}}
 function saveRaw(){if(USER) localStorage.setItem(dbKey(),JSON.stringify(DB))}
@@ -312,6 +316,7 @@ function curOp(p,day){return (p.ops||[]).filter(o=>!isPlanned(o,day)).pop()} // 
 function planOp(p,day){return (p.ops||[]).find(o=>isPlanned(o,day))}
 function isPreop(p,day){return !!(p.ops||[]).length&&!p.ops.some(o=>!o.motif&&!isPlanned(o,day))}
 function dropPre(m){SECTIONS.filter(s=>s.preop).forEach(s=>{s.items.forEach(it=>{delete m.sel[it.id]}); if(m.sf) delete m.sf[s.id]})}
+function touchOps(p){p.opsT=Math.max(Date.now(),(p.opsT||0)+1); if(GUEST) p.opsG=true} // opsG : saisie d'un invité, à envoyer
 function planWhen(o,day){if(!o.date) return "(date à définir)"; const n=dayDiff(day,o.date); return n===0?"aujourd'hui":n===1?"demain":"le "+fr(o.date)}
 // Résumé court (liste, haut du mot)
 function opSummary(p,day){
@@ -375,6 +380,7 @@ function renderWho(){
     $("#uok").onclick=()=>setUser($("#uname").value); $("#uname").onkeydown=e=>{if(e.key==="Enter")setUser(e.target.value)};
     return;
   }
+  if(!isInterne()) return renderGate();
   const ps=profiles();
   app.innerHTML=`<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:40px">👋</div><h2 style="text-transform:none;font-size:20px;letter-spacing:0">Qui fait la visite ?</h2>
     <div class="mute">Chaque interne a son propre compte sur ce téléphone : ses patients, ses mots, ses missions.</div></div>
@@ -383,14 +389,27 @@ function renderWho(){
   app.querySelectorAll("[data-u]").forEach(e=>e.onclick=()=>setUser(e.dataset.u));
   $("#uok").onclick=()=>setUser($("#uname").value); $("#uname").onkeydown=e=>{if(e.key==="Enter")setUser(e.target.value)};
 }
+// Téléphone inconnu : lien de la visite pour un chef ou un externe, code pour un interne
+function renderGate(){
+  app.innerHTML=`<div class="card" style="text-align:center;padding:24px 16px"><div style="font-size:40px">👥</div><h2 style="text-transform:none;font-size:20px;letter-spacing:0">Chef ou externe ?</h2>
+    <div class="mute">Ouvrez le lien de la visite envoyé par l'interne, ou collez-le ici.</div>
+    <div class="row" style="margin-top:10px"><input id="glink" placeholder="Lien de la visite" style="flex:1;min-width:0"><button class="btn pri" id="glok">OK</button></div></div>
+    <div class="card"><div class="il">Interne : code interne</div><div class="row"><input id="gcode" inputmode="numeric" autocomplete="off" placeholder="Code" style="flex:1;min-width:0"><button class="btn" id="gok">OK</button></div></div>`;
+  const link=()=>{const m=$("#glink").value.match(/#visite=([a-f0-9]{14})/); if(!m) return toast("Lien non reconnu"); location.hash="visite="+m[1]; location.reload()};
+  const code=()=>{if($("#gcode").value.trim()!==INTERNE_CODE) return toast("Code incorrect"); localStorage.setItem(INTERNE_KEY,"1"); render()};
+  $("#glok").onclick=link; $("#glink").onkeydown=e=>{if(e.key==="Enter")link()};
+  $("#gok").onclick=code; $("#gcode").onkeydown=e=>{if(e.key==="Enter")code()};
+}
 function render(){
   if(!USER&&view.name!=="who") view={name:"who"};
-  if(GUEST&&USER&&!["list","patient"].includes(view.name)) view={name:"list"}; // l'invité ne voit que la liste et les mots
-  const tabbed=TABS.includes(view.name)&&!GUEST;
+  // l'invité voit les patients, leur mot, la saisie de l'intervention et les missions ; rien d'autre
+  if(GUEST&&USER&&(DB.vis&&DB.vis.fini||!["list","patient","missions"].includes(view.name)&&!(view.name==="edit"&&view.id&&view.op))) view={name:"list"};
+  const tabbed=TABS.includes(view.name)&&!(GUEST&&DB.vis&&DB.vis.fini);
   document.body.classList.toggle("withtabs",tabbed);
   $("#tabs").style.display=tabbed?"flex":"none";
   bar.classList.toggle("up",tabbed);
-  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.tab===view.name));
+  document.querySelectorAll("#tabs button").forEach(b=>{b.classList.toggle("on",b.dataset.tab===view.name); if(GUEST&&b.dataset.tab==="export") b.style.display="none"});
+  if(GUEST) document.querySelector('#tabs [data-tab="list"]').innerHTML="<b>📝</b>Patients";
   bar.innerHTML="";
   r_();
 }
@@ -436,7 +455,7 @@ function renderList(){
     const o=(p.ops||[]).length, pl=planOp(p,DAY);
     const mis=missionsOf(p).filter(m=>!m.done).length;
     h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${!p.nom?' <span class="mute">(nom à compléter)</span>':""}${p.sortie?' <span class="badge b-mis">sortie</span>':""}${p.septique?' <span class="badge b-sep">sept.</span>':""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
-      <div class="sub">${o?(pl&&pl.date&&pl.date<=DAY?`<span style="color:#b3541e">${esc(opSummary(p,DAY))}</span>`:esc(opSummary(p,DAY))):`<span style="color:#b3541e">⚠️ ${GUEST?"Intervention pas encore renseignée par l'interne":"Opéré(e) ou non : à renseigner"}</span>`}${p.mots&&p.mots[DAY]&&p.mots[DAY].by&&p.mots[DAY].by!==USER?` · <i>par ${esc(p.mots[DAY].by)}</i>`:""}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
+      <div class="sub">${o?(pl&&pl.date&&pl.date<=DAY?`<span style="color:#b3541e">${esc(opSummary(p,DAY))}</span>`:esc(opSummary(p,DAY))):`<span style="color:#b3541e">⚠️ Opéré(e) ou non : à renseigner</span>`}${p.mots&&p.mots[DAY]&&p.mots[DAY].by&&p.mots[DAY].by!==USER?` · <i>par ${esc(p.mots[DAY].by)}</i>`:""}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
   });
   h+=`</div>`;
   app.innerHTML=h;
@@ -444,12 +463,12 @@ function renderList(){
   app.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{FILTER=b.dataset.f;renderList()});
   if($("#search")) $("#search").oninput=e=>{SEARCH=e.target.value;const pos=e.target.selectionStart;renderList();const n=$("#search");n.focus();n.setSelectionRange(pos,pos)};
   bindShareBox();
+  const tb=document.querySelector('#tabs [data-tab="missions"]'); tb.innerHTML=`<b>✅</b>Missions du jour${nMis?` (${nMis})`:""}`;
   if(GUEST||lecture) return;
   if(!curVisit()&&Date.now()-(DAYINFO.tried||0)>60000) loadDayInfo();
   $("#bscan").onclick=()=>go({name:"scan"}); $("#badd").onclick=()=>go({name:"edit"});
   if(all.length){const nM=all.filter(p=>p.mots&&p.mots[DAY]).length; bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots du jour (${nM})</button>`;
   $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot commencé aujourd'hui"); copy(t)};}
-  const tb=document.querySelector('#tabs [data-tab="missions"]'); tb.innerHTML=`<b>✅</b>Missions du jour${nMis?` (${nMis})`:""}`;
 }
 function allText(){return DB.patients.filter(p=>(!p.sortie||p.sortie>=DAY)&&vuOn(p,DAY)&&p.mots&&p.mots[DAY]).sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true})).map(p=>motText(p,DAY,true)).join("\n\n----------\n\n")}
 async function exportDay(){
@@ -482,11 +501,11 @@ function renderPatient(p){
   const has=st=>{if(st.s){if(st.s.septic&&!p.septique)return false;return st.s.items.some(it=>m.sel[it.id]!==undefined)||!!(m.sf[st.s.id]||"").trim()}
     if(st.k==="infos")return !!(m.free||"").trim(); if(st.k==="mis")return missionsOf(p).some(x=>!x.done); return false};
   let h=`<div class="steps" id="steps">${steps.map((st,i)=>`<button class="step${i===STEP.i?" cur":""}${has(st)?" has":""}${st.k==="inf"&&p.septique?" sep":""}" data-step="${i}">${st.t}</button>`).join("")}</div>`;
-  if(!GUEST&&!(p.ops||[]).length) h+=`<div class="card" style="border:2px solid #d9822b;background:#fff8ef;padding:10px 12px"><b>Où en est ce patient ?</b><div class="mute" style="margin:2px 0 8px">Pour écrire la première ligne du mot (J+N).</div>
+  if(!(p.ops||[]).length) h+=`<div class="card" style="border:2px solid #d9822b;background:#fff8ef;padding:10px 12px"><b>Où en est ce patient ?</b><div class="mute" style="margin:2px 0 8px">Pour écrire la première ligne du mot (J+N).</div>
     <div class="row"><button class="btn sm pri" data-qop="op" style="flex:1">Opéré(e)</button><button class="btn sm" data-qop="plan" style="flex:1">Bloc prévu</button><button class="btn sm" data-qop="hosp" style="flex:1">Non opéré(e)</button></div></div>`;
-  else if(!GUEST&&pl&&pl.date&&pl.date<=DAY) h+=`<div class="card" style="border:2px solid #d9822b;background:#fff8ef;padding:10px 12px"><b>Bloc prévu ${pl.date===DAY?"aujourd'hui":"le "+fr(pl.date)}</b><div class="mute" style="margin:2px 0 8px">${esc(pl.label)}</div>
+  else if(pl&&pl.date&&pl.date<=DAY) h+=`<div class="card" style="border:2px solid #d9822b;background:#fff8ef;padding:10px 12px"><b>Bloc prévu ${pl.date===DAY?"aujourd'hui":"le "+fr(pl.date)}</b><div class="mute" style="margin:2px 0 8px">${esc(pl.label)}</div>
     <div class="row"><button class="btn sm pri" id="qdone" style="flex:1">Opéré(e) ✓</button><button class="btn sm" id="qlater" style="flex:1">Reporté / modifier</button></div></div>`;
-  else if(!GUEST&&STEP.i===0){ h+=`<div class="mute" style="margin:2px 4px 8px">${esc(opSummary(p,DAY))} <button class="link" id="qedit" style="display:inline;padding:0">modifier</button></div>`;
+  else if(STEP.i===0){ h+=`<div class="mute" style="margin:2px 4px 8px">${esc(opSummary(p,DAY))} <button class="link" id="qedit" style="display:inline;padding:0">modifier</button></div>`;
     if(preop) h+=`<div class="row" style="margin:0 0 10px">${pl?`<button class="btn sm" id="qdone" style="flex:1">Opéré(e) ✓</button><button class="btn sm" id="qlater" style="flex:1">Changer la date du bloc</button>`:`<button class="btn sm" data-qop="plan" style="flex:1">Bloc prévu</button><button class="btn sm" data-qop="op" style="flex:1">Opéré(e)</button>`}</div>`; }
   if(m.copiedFrom&&STEP.i===0) h+=`<div class="mute" style="margin:2px 4px 10px">Repris du mot du ${fr(m.copiedFrom)} : ne modifiez que ce qui a changé.</div>`;
   h+=`<div class="pane">`;
@@ -528,10 +547,11 @@ function renderPatient(p){
   app.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>goStep(+b.dataset.step));
   app.querySelectorAll("[data-qop]").forEach(b=>b.onclick=()=>go({name:"edit",id:p.id,op:b.dataset.qop}));
   if($("#qdone")) $("#qdone").onclick=()=>{ // le bloc prévu a eu lieu
-    delete pl.prevu; if(!pl.date||pl.date>DAY) pl.date=DAY; sortOps(p.ops); p.opsT=Date.now(); STEP={pid:p.id,i:0};
+    const pl=planOp(p,DAY); if(!pl) return renderPatient(p); // changé entre-temps par quelqu'un d'autre
+    delete pl.prevu; if(!pl.date||pl.date>DAY) pl.date=DAY; sortOps(p.ops); touchOps(p); STEP={pid:p.id,i:0};
     save(); renderPatient(p); window.scrollTo(0,0); toast(`Opéré(e) le ${fr(pl.date)}`)};
-  if($("#qlater")) $("#qlater").onclick=()=>go({name:"edit",id:p.id,op:"plan",idx:p.ops.indexOf(pl)});
-  if($("#qedit")) $("#qedit").onclick=()=>go({name:"edit",id:p.id});
+  if($("#qlater")) $("#qlater").onclick=()=>go({name:"edit",id:p.id,op:"plan",idx:p.ops.indexOf(planOp(p,DAY))});
+  if($("#qedit")) $("#qedit").onclick=()=>go(GUEST?{name:"edit",id:p.id,op:"op",idx:p.ops.indexOf(curOp(p,DAY)||pl)}:{name:"edit",id:p.id}); // l'invité n'a que le formulaire, pas la fiche
   if($("#sepon")) $("#sepon").onclick=()=>{p.septique=true;save();renderPatient(p)};
   if($("#sepoff")) $("#sepoff").onclick=()=>{p.septique=false;save();renderPatient(p)};
   if($("#addsf")) $("#addsf").onclick=()=>{m.sf[cur.s.id]=" ";renderPatient(p);const t=app.querySelector("[data-sf]");t.value="";t.focus()};
@@ -667,16 +687,17 @@ function renderEdit(p){
     sortOps(p.ops); opsChanged=true; F=null; return true;
   };
   const commit=()=>{ // n'écrit que les champs de la fiche : le mot a pu être mis à jour entre-temps par un invité
-    if(opsChanged) p.opsT=Date.now();
+    if(opsChanged) touchOps(p);
     p.vu=DAY;
     const same=isNew&&p.nom?known().find(x=>normN(x.nom)===normN(p.nom)&&normN(x.prenom)===normN(p.prenom)&&!vuOn(x,DAY)):null;
     if(same){ // déjà suivi un jour précédent : on reprend sa fiche et son mot
       if(p.chambre) same.chambre=p.chambre; if(p.sexe) same.sexe=p.sexe; if(opsChanged){same.ops=p.ops;same.opsT=p.opsT}
       same.vu=DAY; save(); toast("Déjà suivi : dernier mot repris"); return same.id; }
     const live=isNew?null:DB.patients.find(x=>x.id===view.id)||DB.patients.find(x=>x.id===p.id);
+    if(!live&&GUEST) return view.id; // retiré de la visite entre-temps
     if(!live){DB.patients.push(p);save();return p.id}
     ["chambre","nom","prenom","ini","sexe"].forEach(k=>live[k]=p[k]);
-    if(opsChanged){live.ops=JSON.parse(JSON.stringify(p.ops));live.opsT=p.opsT;STEP={pid:null,i:0}}
+    if(opsChanged){live.ops=JSON.parse(JSON.stringify(p.ops));touchOps(live);STEP={pid:null,i:0}}
     if(p.sortie!==sortie0){if(p.sortie) live.sortie=p.sortie; else delete live.sortie}
     save(); return live.id;
   };
@@ -880,7 +901,7 @@ async function loadRecap(){
     const j=await postTeam({action:"semaine",cle:team().cle,de:REC.from,a:REC.to}); if(!j.ok||!j.jours.length) return;
     const map={}; j.jours.sort((a,b)=>a.jour.localeCompare(b.jour));
     j.jours.forEach(e=>{const recs={};(e.recs||[]).forEach(r=>{(recs[r.pid]=recs[r.pid]||{})[r.k]=r});
-      e.meta.forEach(mp=>{const p=map[mp.id]=map[mp.id]||{id:mp.id,mots:{},missions:[]};
+      e.meta.map(mp=>withOps(mp,recs)).forEach(mp=>{const p=map[mp.id]=map[mp.id]||{id:mp.id,mots:{},missions:[]};
         Object.assign(p,{chambre:mp.chambre,nom:mp.nom,prenom:mp.prenom,ini:mp.ini,sexe:mp.sexe,ops:mp.ops||[],opsT:mp.opsT||0,septique:!!mp.septique}); delete p.sortie;
         const r=recs[mp.id]||{}; if(r.m){p.mots[e.jour]=r.m.v.mot;p.septique=!!r.m.v.sep; if(r.m.v.mot.sel&&r.m.v.mot.sel.sortie===ITEM.sortie.exit) p.sortie=nextDay(e.jour)}
         if(r.x){const ids=new Set(r.x.v.map(x=>x.id)); p.missions=[...p.missions.filter(x=>!ids.has(x.id)),...r.x.v]} p.last=e.jour;})});
@@ -1033,7 +1054,7 @@ const DEFAULT_TEAM={url:"https://script.google.com/macros/s/AKfycbxv9-gr1GRj0Z7R
 function team(){try{return JSON.parse(localStorage.getItem(TEAM_KEY))||DEFAULT_TEAM}catch(e){return DEFAULT_TEAM}}
 function setTeam(t){if(t&&t.url)localStorage.setItem(TEAM_KEY,JSON.stringify({url:t.url.trim(),cle:(t.cle||"").trim()}));else localStorage.removeItem(TEAM_KEY)}
 function inviteLink(){const t=team();return location.origin+location.pathname+"#equipe="+btoa(unescape(encodeURIComponent(JSON.stringify(t))))}
-(function readInvite(){const m=location.hash.match(/#equipe=(.+)/);if(!m)return;try{setTeam(JSON.parse(decodeURIComponent(escape(atob(m[1])))));history.replaceState(null,"",location.pathname);setTimeout(()=>toast("Drive de l'équipe configuré"),800)}catch(e){}})();
+(function readInvite(){const m=location.hash.match(/#equipe=(.+)/);if(!m)return;try{setTeam(JSON.parse(decodeURIComponent(escape(atob(m[1])))));localStorage.setItem(INTERNE_KEY,"1");history.replaceState(null,"",location.pathname);setTimeout(()=>toast("Drive de l'équipe configuré"),800)}catch(e){}})();
 async function postTeam(body){
   const t=team(); if(!t) throw new Error("script Google non configuré");
   const post=u=>fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body)}).then(r=>r.json());
@@ -1071,6 +1092,10 @@ function noteCreated(p){ // un mot simplement ouvert (copie de la veille) n'est 
 function metaOf(){
   return active().map(p=>({id:p.id,chambre:p.chambre,nom:p.nom,prenom:p.prenom,ini:p.ini,sexe:p.sexe,septique:!!p.septique,ops:p.ops||[],opsT:p.opsT||0,base:baseMot(p,DAY)}));
 }
+// L'intervention saisie par un invité passe par une fiche à part, « ops:<patient> », que le script range comme les autres.
+// L'interne la recopie dans sa liste ; la saisie la plus récente (opsT) l'emporte.
+const OPS="ops:";
+function withOps(mp,recs){const r=(recs[OPS+mp.id]||{}).x; return r&&(r.v.opsT||0)>(mp.opsT||0)?{...mp,ops:r.v.ops,opsT:r.v.opsT}:mp}
 function dirtyRecs(V){
   const out=[], now=Date.now();
   DB.patients.forEach(p=>["m","x"].forEach(k=>{
@@ -1080,11 +1105,20 @@ function dirtyRecs(V){
     if(k==="x"&&S[k]===undefined&&str==="[]"){S[k]=str;return}
     out.push({pid:p.id,k,v,t:now,by:USER,_s:str});
   }));
+  if(GUEST) DB.patients.filter(p=>p.opsG).forEach(p=>{
+    const v={ops:p.ops,opsT:p.opsT}, str=JSON.stringify(v), S=V.sent[OPS+p.id]=V.sent[OPS+p.id]||{};
+    if(S.x!==str) out.push({pid:OPS+p.id,k:"x",v,t:p.opsT,by:USER,_s:str});
+  });
   return out;
 }
 function applyRecs(V,recs){
-  const ch=new Set(), tomorrow=iso(new Date(new Date(DAY+"T12:00:00").getTime()+864e5));
+  const ch=new Map(), tomorrow=iso(new Date(new Date(DAY+"T12:00:00").getTime()+864e5));
   (recs||[]).forEach(r=>{
+    if(r.pid.startsWith(OPS)){
+      const p=DB.patients.find(x=>x.id===r.pid.slice(OPS.length));
+      if(p&&(r.v.opsT||0)>(p.opsT||0)){p.ops=r.v.ops;p.opsT=r.v.opsT;delete p.opsG; if(r.by!==USER) ch.set(p.id,r.by)}
+      return;
+    }
     const p=DB.patients.find(x=>x.id===r.pid); if(!p) return;
     const S=V.sent[p.id]=V.sent[p.id]||{};
     if((S[r.k+"t"]||0)>=r.t) return;
@@ -1092,14 +1126,21 @@ function applyRecs(V,recs){
       p.mots=p.mots||{}; p.mots[DAY]={...r.v.mot,t:r.t,by:r.by}; p.septique=!!r.v.sep;
       const so=ITEM.sortie; if(p.mots[DAY].sel&&p.mots[DAY].sel.sortie===so.exit) p.sortie=tomorrow; else if(p.sortie===tomorrow) delete p.sortie;
     } else setMissions(p,r.v);
-    S[r.k]=JSON.stringify(recOf(p,r.k)); S[r.k+"t"]=r.t; if(r.by!==USER) ch.add(p.id);
+    S[r.k]=JSON.stringify(recOf(p,r.k)); S[r.k+"t"]=r.t; if(r.by!==USER) ch.set(p.id,r.by);
   });
   return ch;
 }
 // Missions reçues : seulement celles du jour ; celles des autres jours restent pour le récap
 function setMissions(p,v){p.missions=[...(p.missions||[]).filter(x=>x.date!==DAY),...(v||[]).filter(x=>x.date===DAY)]}
-function applyMeta(meta){
-  DB.patients=meta.map(mp=>{const o=DB.patients.find(x=>x.id===mp.id); return {...mp,vu:DAY,mots:o?o.mots:{},missions:o?o.missions:[],septique:o&&o.mots&&o.mots[DAY]?o.septique:mp.septique}});
+// Liste reçue de l'interne. Les patients déjà là sont modifiés sur place : l'écran ouvert y fait référence.
+function applyMeta(meta,by){
+  const ch=new Map();
+  DB.patients=meta.map(mp=>{
+    const o=DB.patients.find(x=>x.id===mp.id)||{mots:{},missions:[]}, mine=(o.opsT||0)>(mp.opsT||0)?{ops:o.ops,opsT:o.opsT}:{};
+    if(!mine.opsT){ delete o.opsG; if(JSON.stringify(o.ops)!==JSON.stringify(mp.ops)) ch.set(mp.id,by) }
+    return Object.assign(o,mp,mine,{vu:DAY,septique:o.mots[DAY]?o.septique:mp.septique});
+  });
+  return ch;
 }
 function scheduleSync(ms){
   try{if(!USER||!curVisit()) return}catch(e){return}
@@ -1124,8 +1165,8 @@ async function syncVisit(){
     if(!GUEST){
       if(body.meta) V.metaH=mh;
       V.code=j.code; if(j.vus){V.vus=j.vus; V.skew=Date.now()-(j.maintenant||Date.now())}
-    } else { if(j.meta) applyMeta(j.meta); V.interne=j.interne; }
-    const ch=applyRecs(V,j.recs); V.since=j.rev; saveRaw();
+    } else V.interne=j.interne;
+    const ch=new Map([...(GUEST&&j.meta?applyMeta(j.meta,j.interne):[]),...applyRecs(V,j.recs)]); V.since=j.rev; saveRaw();
     SYNC.at=Date.now(); SYNC.err="";
     if(j.meta||ch.size) refreshAfterSync(ch);
   }catch(e){console.error(e);SYNC.err=e.message||"erreur"}
@@ -1135,7 +1176,7 @@ async function syncVisit(){
 function refreshAfterSync(ch){
   const a=document.activeElement; if(a&&/INPUT|TEXTAREA/.test(a.tagName)) return; // on ne coupe pas une saisie
   if(view.name==="list"){const y=window.scrollY;renderList();window.scrollTo(0,y)}
-  else if(view.name==="patient"&&ch.has(view.id)){const p=DB.patients.find(x=>x.id===view.id);const y=window.scrollY;renderPatient(p);window.scrollTo(0,y);toast("Mot mis à jour par "+(p.mots[DAY].by||"un autre"))}
+  else if(view.name==="patient"&&ch.has(view.id)){const p=DB.patients.find(x=>x.id===view.id);const y=window.scrollY;renderPatient(p);window.scrollTo(0,y);toast("Mis à jour par "+(ch.get(view.id)||"un autre"))}
   else if(view.name==="missions") renderMissions();
 }
 setInterval(()=>{if(document.visibilityState==="visible"&&!SYNC.busy)syncVisit()},20000);
@@ -1257,7 +1298,8 @@ function adoptDay(e,code){
   const ids=new Set(e.meta.map(m=>m.id));
   DB.patients.forEach(p=>{if(!ids.has(p.id)&&p.vu===DAY) p.vu=lastMot(p,DAY)}); // hors de la visite du jour
   const V={jour:DAY,code,since:e.rev||0,sent:{},metaH:null};
-  const ps=e.meta.map(mp=>{
+  const ps=e.meta.map(mp0=>{
+    const mp=withOps(mp0,recs);
     const o=DB.patients.find(x=>x.id===mp.id)||{}, r=recs[mp.id]||{};
     const p={...o,...mp,mots:{...(o.mots||{})},missions:o.missions||[],vu:DAY,base:mp.base,baseFor:DAY}; delete p.sortie; if(r.x) setMissions(p,r.x.v);
     if(r.m){p.mots[DAY]={...r.m.v.mot,t:r.m.t,by:r.m.by};p.septique=!!r.m.v.sep; if(p.mots[DAY].sel&&p.mots[DAY].sel.sortie===ITEM.sortie.exit) p.sortie=nextDay(DAY)} else delete p.mots[DAY];
@@ -1276,8 +1318,8 @@ async function prefillFromVeille(){
   active().forEach(p=>{
     if(p.veille===e.jour) return;
     const N=normN(p.nom||""), P=normN(p.prenom||"");
-    const q=e.meta.find(m=>{const M=normN(m.nom||"");return M&&lev(N,M)<=Math.max(1,Math.floor(N.length/4))&&(!P||!m.prenom||normN(m.prenom)[0]===P[0])});
-    if(!q) return;
+    let q=e.meta.find(m=>{const M=normN(m.nom||"");return M&&lev(N,M)<=Math.max(1,Math.floor(N.length/4))&&(!P||!m.prenom||normN(m.prenom)[0]===P[0])});
+    if(!q) return; q=withOps(q,recs);
     const r=recs[q.id]||{};
     if(q.id!==p.id&&!DB.patients.some(x=>x.id===q.id)){ if(view.id===p.id) view.id=q.id; p.id=q.id; } // même identité d'un jour à l'autre
     // intervention : la saisie la plus récente gagne (ex. opéré entre-temps, noté sur le téléphone d'un autre interne)
@@ -1395,7 +1437,7 @@ function renderMore(){
   <div class="card"><h2>Drive de l'équipe</h2><div class="mute">Adresse du script Google et clé : les mots partent dans « Semaine de salle » sans connexion Google.</div>
     <input id="turl" value="${esc((team()||{}).url||"")}" placeholder="Adresse du script ou lien d'invitation" style="width:100%;margin-top:6px">
     <input id="tcle" value="${esc((team()||{}).cle||"")}" placeholder="Clé" style="width:100%;margin-top:6px">
-    <div class="row" style="margin-top:6px"><button class="btn sm" id="tsave">Enregistrer</button><button class="btn sm" id="ttest">Tester</button><button class="btn sm" id="tinv">Lien pour les co-internes</button></div></div>
+    <div class="row" style="margin-top:6px"><button class="btn sm" id="tsave">Enregistrer</button><button class="btn sm" id="ttest">Tester</button><button class="btn sm" id="tinv">Lien pour les co-internes</button></div><div class="mute" style="margin-top:6px">Code interne, demandé une fois sur un nouveau téléphone : <b>${INTERNE_CODE}</b>. À ne pas donner aux chefs ni aux externes.</div></div>
   <div class="card"><h2>Google Drive (connexion personnelle)</h2><div class="mute">Identifiant client OAuth (se termine par .apps.googleusercontent.com). Laissez vide pour passer par le menu de partage.</div>
     <input id="gcid" value="${esc(DB.gClientId||"")}" placeholder="xxxx.apps.googleusercontent.com" style="width:100%;margin-top:6px">
     <div class="row" style="margin-top:6px"><button class="btn sm" id="gtest">Tester l'envoi</button></div></div>
@@ -1428,7 +1470,7 @@ document.addEventListener("visibilitychange",()=>{
   if(today()!==CURDAY){CURDAY=DAY=today();DAYINFO={resp:"",at:0,busy:false};REC.from=null;SCAN={rows:[],raw:[],busy:false};FILTER="all";SEARCH="";go({name:"list"})}
   else if(DAY<today()&&view.name==="list"){DAY=today();render()}
 });
-const VERSION="2026-12-27 v27";
+const VERSION="2026-12-27 v28";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
