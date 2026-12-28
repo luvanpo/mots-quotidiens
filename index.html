@@ -120,15 +120,19 @@ const INTERV = {
 };
 // Motifs proposés pour un patient hospitalisé non opéré (modifiables à la saisie)
 const MOTIFS=["Fracture du col du fémur","Fracture pertrochantérienne","Fracture diaphysaire du fémur","Fracture diaphysaire du tibia","Fracture bimalléolaire","Fracture de l'extrémité distale du radius","Fracture de l'extrémité supérieure de l'humérus","Fracture vertébrale","Infection ostéo-articulaire","Chirurgie programmée"];
-/* Jetons : {d:nom} date · {n:nom} court · {t:nom} texte · {c:a|b} choix · {s:nom=a|b} texte avec suggestions · {J:nom} J calculé depuis la date "nom" · {e} accord féminin */
+/* Jetons : {d:nom} date · {n:nom} court · {t:nom} texte · {c:a|b} choix · {s:nom=a|b} texte avec suggestions · {m:nom=a|b} plusieurs choix · {J:nom} J calculé depuis la date "nom" · {e} accord féminin
+   [ … ] : morceau écrit seulement si ses cases sont remplies ; [ …~autre] : « autre » à la place. Case vide hors crochets : la ligne n'est pas écrite.
+   a>b (dans un choix) : « a » est la valeur enregistrée, « b » ce qui est écrit. mot(s) : accordé avec le nombre qui précède ; (s*) : pluriel si le nombre manque.
+   w:{i:fonction} : écrit la phrase i à la place du modèle.
+   ⚠️ Les saisies sont enregistrées par numéro de phrase, puis par rang + nom de jeton (fieldKey) : ne pas déplacer ni renommer phrases, jetons ou choix. */
 const SECTIONS = [
   {id:"gen", title:"Sur le plan général", items:[
     {id:"douleur", v:["Douleurs bien contrôlées","Douleurs partiellement contrôlées, adaptation des antalgiques","Douleurs mal contrôlées"]},
     {id:"mollets", v:["Mollets souples et indolores","Mollet {c:gauche|droit} sensible"], mission:{1:"Lancer un écho-doppler veineux"}},
-    {id:"pansement", v:["Pansement propre et sec","Pansement souillé, refait ce jour","Écoulement cicatriciel {t:aspect}"]},
+    {id:"pansement", v:["Pansement propre et sec","Pansement souillé, refait ce jour","Écoulement cicatriciel[ {t:aspect}]"]},
     {id:"pansref", v:["Pansement refait {c:aujourd'hui|hier|avant-hier}"], roll:true},
     {id:"cicatrice", v:["Cicatrice propre, sans signe inflammatoire","Cicatrice inflammatoire","Cicatrice non vue"]},
-    {id:"deficit", v:["Pas de déficit sensitivo-moteur en aval","Déficit {t:description}"]},
+    {id:"deficit", v:["Pas de déficit sensitivo-moteur en aval","Déficit[ {t:description}]"]},
     {id:"hemo", v:["Hémodynamique stable, apyrétique"]},
     {id:"confusion", v:["Pas de confusion","Confusion"]}
   ]},
@@ -136,39 +140,40 @@ const SECTIONS = [
     {id:"decision", v:["En attente d'une date de bloc","Traitement conservateur, pas d'intervention prévue"]},
     {id:"bilanpre", v:["Bilan préopératoire fait","Bilan préopératoire à faire"], mission:{1:"Prescrire bilan préopératoire"}},
     {id:"anesth", v:["Consultation d'anesthésie faite","Consultation d'anesthésie à faire"], mission:{1:"Demander consultation d'anesthésie"}},
-    {id:"anticoag", v:["Pas d'anticoagulant ni d'antiagrégant","Anticoagulant / antiagrégant arrêté le {d:date}","Anticoagulant / antiagrégant poursuivi"]},
+    {id:"anticoag", v:["Pas d'anticoagulant ni d'antiagrégant","Anticoagulant / antiagrégant arrêté[ le {d:date}]","Anticoagulant / antiagrégant poursuivi"]},
     {id:"immo", v:["Immobilisation en place","Traction en place"]},
     {id:"jeun", v:["À jeun pour le bloc"]}
   ]},
   {id:"inf", title:"Sur le plan infectieux :", septic:true, items:[
-    {id:"prel", v:["Prélèvements per-opératoires du {d:date} : en cours","Prélèvements per-opératoires du {d:date} : stériles","Prélèvements per-opératoires du {d:date} : positifs à {m:germe(s)=S. aureus (SAMS)|S. aureus résistant à la méticilline (SARM)|Staphylocoque à coagulase négative (S. epidermidis)|Streptocoque|Entérobactérie (E. coli, Klebsiella…)}"]},
-    {id:"atb", v:["Antibiothérapie : J{J:début} de {m:molécule(s)=céfazoline|vancomycine|pipéracilline-tazobactam|daptomycine|rifampicine}, débutée le {d:début}, durée prévue {n:semaines} semaines"]},
-    {id:"avisinf", v:["Avis infectiologique du {d:date} : {t:conclusion}"]},
+    {id:"prel", v:["Prélèvements per-opératoires[ du {d:date} :] en cours","Prélèvements per-opératoires[ du {d:date} :] stériles","Prélèvements per-opératoires[ du {d:date} :] positifs[ à {m:germe(s)=S. aureus (SAMS)|S. aureus résistant à la méticilline (SARM)|Staphylocoque à coagulase négative (S. epidermidis)>staphylocoque à coagulase négative (S. epidermidis)|Streptocoque>streptocoque|Entérobactérie (E. coli, Klebsiella…)>entérobactérie}]"]},
+    {id:"atb", v:["Antibiothérapie : J{J:début} de {m:molécule(s)=céfazoline|vancomycine|pipéracilline-tazobactam|daptomycine|rifampicine}, débutée le {d:début}, durée prévue {n:semaines} semaines"], w:{0:([j,m,d,n])=>
+      "Antibiothérapie"+(j||m?" : "+(j&&m?`J${j} ${de(m)}`:j?"J"+j:m):"")+(d?", débutée le "+d:"")+(n?`, durée prévue ${n} semaine${pluriel(n)?"s":""}`:"")}},
+    {id:"avisinf", v:["Avis infectiologique[ du {d:date}][ : {t:conclusion}]"]},
     {id:"evol", v:["Évolution clinique favorable","Évolution clinique stationnaire","Évolution clinique défavorable"]},
-    {id:"voie", v:["PICC line posé le {d:date}","Midline posé le {d:date}","VVP posée le {d:date}"]}
+    {id:"voie", v:["PICC line posé[ le {d:date}]","Midline posé[ le {d:date}]","VVP posée[ le {d:date}]"]}
   ]},
-  {id:"bio", title:"Sur le plan biologique (dernier bilan en date du {d:bilan}) :", items:[
+  {id:"bio", title:"Sur le plan biologique[ (dernier bilan en date du {d:bilan})] :", items:[
     {id:"hb", v:["Hb {n:g/dL} g/dL","Hb {n:g/dL} g/dL, {c:stable|en baisse|en hausse}"]},
     {id:"crp", v:["Pas de syndrome inflammatoire biologique","CRP {n:mg/L} mg/L, {c:en baisse|en hausse|stable}"]},
     {id:"rein", v:["Fonction rénale normale","Créatinine {n:µmol/L} µmol/L"]},
-    {id:"iono", v:["Ionogramme normal","Ionogramme : {t:anomalie}"]},
-    {id:"transf", v:["Transfusion de {n:nb} CGR le {d:date}"]},
-    {id:"pasbilan", v:["Pas de bilan ce jour, prochain bilan le {d:date}"]}
+    {id:"iono", v:["Ionogramme normal","Ionogramme : [{t:anomalie}~anomalie]"]},
+    {id:"transf", v:["Transfusion[ de {n:nb} CGR][ le {d:date}]"]},
+    {id:"pasbilan", v:["Pas de bilan ce jour[, prochain bilan le {d:date}]"]}
   ]},
   {id:"img", title:"Imagerie :", items:[
-    {id:"radiopo", v:["Radio en post opératoire immédiat satisfaisante"]},
-    {id:"radioctl", v:["En attente de la radio de contrôle avant sortie","Radio de contrôle satisfaisante","Radio de contrôle : {t:anomalie}"]},
-    {id:"autreimg", v:["{c:Scanner|Échographie|Écho-doppler} : {t:résultat}"]}
+    {id:"radiopo", v:["Radio en post-opératoire immédiat satisfaisante"]},
+    {id:"radioctl", v:["En attente de la radio de contrôle avant sortie","Radio de contrôle satisfaisante","Radio de contrôle : [{t:anomalie}~anomalie]"]},
+    {id:"autreimg", v:["{c:Scanner|Échographie|Écho-doppler}[ : {t:résultat}]"]}
   ]},
   {id:"reed", title:"Rééducation", items:[
     {id:"lever", v:["Ne s'est pas encore levé{e} avec les kinés"]},
-    {id:"progres", v:["S'est assis{e} au bord du lit","Premier lever au fauteuil","Marche avec {c:déambulateur|cannes|sans aide} sur {t:distance}"]}
+    {id:"progres", v:["S'est assis{e} au bord du lit","Premier lever au fauteuil","Marche {c:déambulateur>avec déambulateur|cannes>avec cannes|sans aide}[ sur {t:distance}]"]}
   ]},
   {id:"aut", title:"Autres :", items:[
-    {id:"transit", v:["Reprise des selles et de la miction ok","Pas de reprise des selles depuis {n:jours} jours","Rétention urinaire, sondage"]},
-    {id:"fievre", v:["{n:nb} épisode fébrile {c:hier|cette nuit}, non récidivant","{n:nb} épisodes fébriles {c:hier|cette nuit}, récidivants"]},
-    {id:"avis", v:["Avis {s:spécialité=gériatrique|cardiologique|infectiologique|anesthésique|néphrologique} en attente","Avis {s:spécialité=gériatrique|cardiologique|infectiologique|anesthésique|néphrologique} réalisé le {d:date} : {t:conclusion}"]},
-    {id:"sortie", v:["Projet de sortie : {c:domicile|SSR|EHPAD}, date prévue le {d:date}","Demande de SSR en cours","Sortie ce jour vers {c:domicile|SSR|EHPAD}"], exit:2}
+    {id:"transit", v:["Reprise des selles et de la miction ok","Pas de reprise des selles[ depuis {n:jours} jour(s*)]","Rétention urinaire, sondage"]},
+    {id:"fievre", v:["[{n:nb} ]épisode(s) fébrile(s) {c:hier|cette nuit}, non récidivant(s)","[{n:nb} ]épisode(s*) fébrile(s*) {c:hier|cette nuit}, récidivant(s*)"]},
+    {id:"avis", v:["Avis[ {s:spécialité=gériatrique|cardiologique|infectiologique|anesthésique|néphrologique}] en attente","Avis[ {s:spécialité=gériatrique|cardiologique|infectiologique|anesthésique|néphrologique}] réalisé[ le {d:date}][ : {t:conclusion}]"]},
+    {id:"sortie", v:["Projet de sortie : {c:domicile|SSR|EHPAD}[, date prévue le {d:date}]","Demande de SSR en cours","Sortie ce jour {c:domicile>à domicile|SSR>en SSR|EHPAD>en EHPAD}"], exit:2}
   ]}
 ];
 const QUICK=["Demander avis","Prescrire bilan","Prescrire radio de contrôle","Appeler la famille","Demande de SSR","Revoir le pansement","Ordonnance de sortie"];
@@ -292,21 +297,36 @@ function baseMot(p,day){
 }
 function tokens(tpl){const r=[];tpl.replace(/\{(\w):?([^}]*)\}|\{e\}/g,(all,k,a,off)=>{r.push({all,k:k||"e",a,off});});return r;}
 function fieldKey(t,i){return t.k+i+":"+(t.k==="c"?"":t.a.split("=")[0])}
-function multiVal(vals,k){const a=(vals[k]||"").split("|").filter(Boolean);const x=(vals[k+"_x"]||"").trim();if(x)a.push(x);return a.join(" + ")}
-function fill(tpl,vals,p,day){
-  let i=0; const toks=tokens(tpl);
-  let out=tpl;
-  toks.forEach((t,idx)=>{
-    let rep;
-    if(t.k==="e") rep = p.sexe==="F"?"e":"";
-    else if(t.k==="J"){const dk=toks.findIndex(x=>x.k==="d"&&x.a===t.a); const d=vals[fieldKey(toks[dk],dk)]; rep=d?String(dayDiff(d,day)):"…";}
-    else if(t.k==="m"){rep=multiVal(vals,fieldKey(t,idx))||"…"}
-    else if(t.k==="o"){rep=(vals[fieldKey(t,idx)]||"").trim()}
-    else {let v=vals[fieldKey(t,idx)]; if(!v&&t.k==="c") v=t.a.split("|")[0]; rep = t.k==="d"? fr(v) : (v||"…");}
-    out=out.replace(t.all,rep);
+function choix(l){return l.split("|").map(x=>{const [v,t]=x.split(">");return {v,t:t||v}})} // v : valeur enregistrée, t : texte écrit
+function multiVal(vals,k,l){const c=choix(l||"");const a=(vals[k]||"").split("|").filter(Boolean).map(v=>(c.find(x=>x.v===v)||{t:v}).t);const x=(vals[k+"_x"]||"").trim();if(x)a.push(x);return a.join(" + ")}
+const pluriel=n=>!/^(0|1)([.,]\d*)?$/.test(String(n).trim());
+const de=x=>(/^[aeiouyàâäéèêëîïôöùûüœæ]|^h[ée]mi|^hallux|^hospitali/i.test(x)?"d'":"de ")+x;
+// Texte de chaque case d'une phrase, dans l'ordre ; "" si la case est vide
+function tokVals(tpl,vals,p,day){
+  const toks=tokens(tpl);
+  return toks.map((t,i)=>{
+    if(t.k==="e") return p.sexe==="F"?"e":"";
+    if(t.k==="J"){const dk=toks.findIndex(x=>x.k==="d"&&x.a===t.a), d=vals[fieldKey(toks[dk],dk)]; return d?String(dayDiff(d,day)):""}
+    const k=fieldKey(t,i);
+    if(t.k==="m") return multiVal(vals,k,t.a.split("=")[1]);
+    const v=String(vals[k]??"").trim();
+    if(t.k==="c"){const c=choix(t.a); return v?(c.find(x=>x.v===v)||{t:v}).t:c[0].t}
+    return t.k==="d"&&v?fr(v):v;
   });
-  return out.replace(/ +,/g,",").replace(/  +/g," ");
 }
+function fill(tpl,vals,p,day){
+  const val=tokVals(tpl,vals,p,day); let i=0, nb="", manque=false;
+  const put=s=>{let vide=false; const t=s.replace(/\{(\w)[^}]*\}|\(s(\*?)\)/g,(all,k,pl)=>{
+    if(!k) return (nb?pluriel(nb):pl)?"s":"";
+    const v=val[i++]; if(k==="n") nb=v; if(!v&&k!=="e"&&k!=="o") vide=true; return v}); return {t,vide}};
+  const out=tpl.split(/(\[[^\]]*\])/).map(s=>{
+    if(s[0]!=="["){const r=put(s); if(r.vide) manque=true; return r.t}
+    const [plein,sinon]=s.slice(1,-1).split("~"), r=put(plein); return r.vide?sinon||"":r.t;
+  }).join("");
+  return manque?"":maj(out.replace(/ +,/g,",").replace(/  +/g," ").trim());
+}
+const maj=x=>x?x[0].toUpperCase()+x.slice(1):"";
+function phrase(it,i,vals,p,day){return it.w&&it.w[i]?it.w[i](tokVals(it.v[i],vals,p,day)):fill(it.v[i],vals,p,day)} // "" : rien à écrire
 /* Une ligne de p.ops est soit une hospitalisation sans opération (motif), soit une intervention,
    faite ou encore prévue (prevu, ou date à venir). */
 const COTE={D:" à droite",G:" à gauche",B:" bilatérale"};
@@ -322,7 +342,7 @@ function planWhen(o,day){if(!o.date) return "(date à définir)"; const n=dayDif
 function opSummary(p,day){
   const c=curOp(p,day), pl=planOp(p,day), r=[];
   if(pl) r.push(`Bloc ${planWhen(pl,day)}${c&&c.label?"":" : "+pl.label}`); // d'abord : la ligne est coupée dans la liste
-  if(c) r.push(`J${c.date?dayDiff(c.date,day):"…"} ${c.motif?"hospit."+(c.label?" · "+c.label:""):c.label}`);
+  if(c) r.push(`${c.date?`J${dayDiff(c.date,day)} `:""}${c.motif?"hospit."+(c.label?" · "+c.label:""):c.label}`);
   return r.join(" · ");
 }
 function opLine(o){ // fiche et récap
@@ -334,8 +354,8 @@ function header(p,day){
   (p.ops||[]).forEach(o=>{
     const cote=COTE[o.cote]||"";
     if(isPlanned(o,day)) return plan.push(`Intervention prévue ${o.date?"le "+fr(o.date):"(date à définir)"} : ${o.label}${cote}`);
-    const j=o.date?dayDiff(o.date,day):"…";
-    lines.push(`J${j} ${o.motif?"d'hospitalisation"+(o.label?" pour "+lc(o.label):""):"de "+lc(o.label)}${cote}`);
+    const quoi=o.motif?"hospitalisation"+(o.label?" pour "+lc(o.label):""):o.label;
+    lines.push((o.date?`J${dayDiff(o.date,day)} ${de(lc(quoi))}`:maj(quoi))+cote);
   });
   return [...lines.reverse(),...plan].join("\n");
 }
@@ -349,7 +369,7 @@ function motText(p,day,withId){
     if(s.septic && !p.septique) return;
     if(s.preop && !isPreop(p,day)) return;
     const lines=[];
-    s.items.forEach(it=>{const v=m.sel[it.id]; if(v!==undefined&&it.v[v]!==undefined) lines.push(fill(it.v[v],(m.f[it.id]||{}),p,day));});
+    s.items.forEach(it=>{const v=m.sel[it.id]; if(v===undefined||it.v[v]===undefined) return; const t=phrase(it,v,m.f[it.id]||{},p,day); if(t) lines.push(t);});
     const sf=(m.sf[s.id]||"").trim(); if(sf) lines.push(sf);
     if(lines.length) parts.push(fill(s.title,m.f["_h"+s.id]||{},p,day)+"\n"+lines.join("\n"));
   });
@@ -573,18 +593,18 @@ function renderPatient(p){
   const setSt=st=>{m.status=st;save();toast(st==="done"?"Mot fini":"À compléter");go({name:"list"})};
   $("#bpart").onclick=()=>setSt("partial"); $("#bdone").onclick=()=>setSt("done");
 }
-function label(v,p){return v.replace(/\{e\}/g,p.sexe==="F"?"e":"").replace(/\{J:[^}]*\}/g,"N").replace(/\{c:([^}]*)\}/g,(a,b)=>b.split("|").join("/")).replace(/ ?\{o:[^}]*\}/g,"").replace(/\{\w:([^}=]*)(=[^}]*)?\}/g,"…")}
+function label(v,p){return v.replace(/~[^\]]*\]/g,"").replace(/[\[\]]/g,"").replace(/\(s\*\)/g,"s").replace(/\(s\)(?![^{]*\})/g,"").replace(/\{e\}/g,p.sexe==="F"?"e":"").replace(/\{J:[^}]*\}/g,"N").replace(/\{c:([^}]*)\}/g,(a,b)=>choix(b).map(x=>x.t).join("/")).replace(/ ?\{o:[^}]*\}/g,"").replace(/\{\w:([^}=]*)(=[^}]*)?\}/g,"…")}
 function fieldsHTML(tpl,owner,vals){
   return tokens(tpl).map((t,i)=>{
-    const k=fieldKey(t,i); let v=vals[k]??""; if(!v&&t.k==="c") v=t.a.split("|")[0];
+    const k=fieldKey(t,i); let v=vals[k]??""; if(!v&&t.k==="c") v=choix(t.a)[0].v;
     const da=`data-o="${owner}" data-k="${esc(k)}"`;
     if(t.k==="d") return `<label>${esc(t.a)}<input type="date" ${da} value="${esc(v)}"></label>`;
     if(t.k==="n") return `<label>${esc(t.a)}<input inputmode="decimal" size="6" ${da} value="${esc(v)}"></label>`;
     if(t.k==="t") return `<label style="flex:1;min-width:60%">${esc(t.a)}<input ${da} value="${esc(v)}"></label>`;
     if(t.k==="s"){const[n,o]=t.a.split("="),lid="dl"+owner+i;return `<label>${esc(n)}<input list="${lid}" ${da} value="${esc(v)}"><datalist id="${lid}">${o.split("|").map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label>`}
     if(t.k==="o") return `<label style="flex:1;min-width:60%">${esc(t.a)} (facultatif)<input ${da} value="${esc(v)}"></label>`;
-    if(t.k==="m"){const on=(vals[k]||"").split("|");return `<div style="width:100%"><div class="mute" style="font-size:12px;margin-bottom:4px">${esc(t.a.split("=")[0])} (plusieurs choix possibles)</div><div class="chips">${t.a.split("=")[1].split("|").map(x=>`<button class="chip sm${on.includes(x)?" on":""}" data-mt="${owner}" data-k="${esc(k)}" data-x="${esc(x)}">${esc(x)}</button>`).join("")}</div><input data-o="${owner}" data-k="${esc(k+"_x")}" value="${esc(vals[k+"_x"]||"")}" placeholder="Autre…" style="margin-top:6px;width:100%"></div>`}
-    if(t.k==="c") return `<div class="chips">${t.a.split("|").map(x=>`<button class="chip sm${v===x?" on":""}" ${da} data-c="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
+    if(t.k==="m"){const on=(vals[k]||"").split("|");return `<div style="width:100%"><div class="mute" style="font-size:12px;margin-bottom:4px">${esc(t.a.split("=")[0])} (plusieurs choix possibles)</div><div class="chips">${choix(t.a.split("=")[1]).map(({v:x})=>`<button class="chip sm${on.includes(x)?" on":""}" data-mt="${owner}" data-k="${esc(k)}" data-x="${esc(x)}">${esc(x)}</button>`).join("")}</div><input data-o="${owner}" data-k="${esc(k+"_x")}" value="${esc(vals[k+"_x"]||"")}" placeholder="Autre…" style="margin-top:6px;width:100%"></div>`}
+    if(t.k==="c") return `<div class="chips">${choix(t.a).map(({v:x})=>`<button class="chip sm${v===x?" on":""}" ${da} data-c="${esc(x)}">${esc(x)}</button>`).join("")}</div>`;
     return "";
   }).join("");
 }
@@ -957,7 +977,7 @@ function weekFacts(p,from,to){
       const seq=[];
       days.forEach(d=>{const m=p.mots[d]; const i=m.sel?m.sel[it.id]:undefined; if(i===undefined||it.v[i]===undefined) return;
         let date=d; if(s.id==="bio"){const bd=Object.values((m.f||{})["_h"+s.id]||{})[0]; if(bd&&bd<=d) date=bd}
-        const f=(m.f||{})[it.id]||{}; seq.push({d:date,i,f,t:fill(it.v[i],f,p,d)})});
+        const f=(m.f||{})[it.id]||{}; const t=phrase(it,i,f,p,d); if(t) seq.push({d:date,i,f,t})});
       if(!seq.length) return;
       if(RC_VAL[it.id]&&seq.some(x=>it.id==="hb"||x.i===1)){ // série de valeurs datées
         const v=[]; seq.forEach(x=>{const n=x.i===0&&it.id!=="hb"?"normale":(x.t.match(/\d+(?:[.,]\d+)?/)||["?"])[0]; const k=v.findIndex(y=>y.d===x.d); if(k>=0) v[k].n=n; else v.push({d:x.d,n})});
@@ -990,7 +1010,7 @@ function recapText(from,to){
   ps.forEach(p=>{ try{
     p.ops=p.ops||[]; p.missions=p.missions||[];
     const L=[`${plabel(p)}${p.septique?" – SEPTIQUE":""}`];
-    (p.ops||[]).forEach(o=>{const c=opLine(o).c, e=p.sexe==="F"?"e":""; L.push(isPlanned(o,to)?`Intervention prévue ${o.date?"le "+frFull(o.date):"(date à définir)"} : ${o.label}${c}`:`${o.motif?`Hospitalisé${e}${o.label?" pour "+lc(o.label):""}`:o.label}${c} le ${o.date?frFull(o.date):"…"}`)});
+    (p.ops||[]).forEach(o=>{const c=opLine(o).c, e=p.sexe==="F"?"e":""; L.push(isPlanned(o,to)?`Intervention prévue ${o.date?"le "+frFull(o.date):"(date à définir)"} : ${o.label}${c}`:`${o.motif?`Hospitalisé${e}${o.label?" pour "+lc(o.label):""}`:o.label}${c}${o.date?" le "+frFull(o.date):""}`)});
     if(p.sortie&&p.sortie<=iso(new Date(new Date(to+"T12:00:00").getTime()+864e5))){const d=iso(new Date(new Date(p.sortie+"T12:00:00").getTime()-864e5));L.push(`Sorti${p.sexe==="F"?"e":""} le ${frFull(d)}`)}
     else{const o=curOp(p,to); L.push(`Toujours hospitalisé${p.sexe==="F"?"e":""}${isPreop(p,to)?", non opéré"+(p.sexe==="F"?"e":""):""}${o&&o.date?" (J"+dayDiff(o.date,to)+")":""}`)}
     L.push(...weekFacts(p,from,to));
@@ -1470,7 +1490,7 @@ document.addEventListener("visibilitychange",()=>{
   if(today()!==CURDAY){CURDAY=DAY=today();DAYINFO={resp:"",at:0,busy:false};REC.from=null;SCAN={rows:[],raw:[],busy:false};FILTER="all";SEARCH="";go({name:"list"})}
   else if(DAY<today()&&view.name==="list"){DAY=today();render()}
 });
-const VERSION="2026-12-27 v28";
+const VERSION="2026-12-28 v29";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
