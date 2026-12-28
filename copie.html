@@ -14,13 +14,21 @@ async function unpack(h){
   const ds=new DecompressionStream("deflate-raw"); const w=ds.writable.getWriter(); w.write(u); w.close();
   return new TextDecoder().decode(await new Response(ds.readable).arrayBuffer());
 }
+const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+// même mise en forme que motHTML dans index.html
+const motHTML=t=>t.split("\n\n").map((blk,bi)=>blk.split("\n").map((l,i)=>"<div>"+(bi===0&&/^(J-?\d|Intervention prévue)/.test(l)?"<b>"+esc(l)+"</b>":i===0&&/^(Sur le plan|Préopératoire :|Imagerie|Rééducation|Autres)/.test(l)?"<u>"+esc(l)+"</u>":esc(l))+"</div>").join("")).join("<div>&nbsp;</div>");
+// texte simple + version mise en forme : le logiciel qui reçoit prend celle qu'il sait lire
+const write=async t=>{
+  try{await navigator.clipboard.write([new ClipboardItem({"text/plain":new Blob([t],{type:"text/plain"}),"text/html":new Blob([motHTML(t)],{type:"text/html"})})])}
+  catch(e){await navigator.clipboard.writeText(t)}
+};
 (async()=>{
   let t=""; try{t=await unpack(location.hash.slice(1))}catch(e){t="Lien illisible."}
   document.getElementById("t").textContent=t;
   const b=document.getElementById("b");
-  const copy=async()=>{try{await navigator.clipboard.writeText(t)}catch(e){const r=document.createRange();r.selectNodeContents(document.getElementById("t"));const s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand("copy");s.removeAllRanges()}
+  const copy=async()=>{try{await write(t)}catch(e){const r=document.createRange();r.selectNodeContents(document.getElementById("t"));const s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand("copy");s.removeAllRanges()}
     b.textContent="✓ Copié !";b.className="ok";setTimeout(()=>{b.textContent="📋 Copier le mot";b.className=""},2000)};
   b.onclick=copy;
-  try{await navigator.clipboard.writeText(t);b.textContent="✓ Copié automatiquement";b.className="ok";document.getElementById("m").textContent="Collez-le (Ctrl+V) dans le dossier du patient. Vous pouvez fermer cet onglet."}catch(e){}
+  try{await write(t);b.textContent="✓ Copié automatiquement";b.className="ok";document.getElementById("m").textContent="Collez-le (Ctrl+V) dans le dossier du patient. Vous pouvez fermer cet onglet."}catch(e){}
 })();
 </script></body></html>
