@@ -381,6 +381,11 @@ function motText(p,day,withId){
 const $=s=>document.querySelector(s);
 const app=$("#app"), bar=$("#bar");
 function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),1600)}
+// Copie d'un mot : texte simple + version mise en forme, le logiciel qui reçoit prend celle qu'il sait lire
+async function copyMot(t){
+  try{await navigator.clipboard.write([new ClipboardItem({"text/plain":new Blob([t],{type:"text/plain"}),"text/html":new Blob([motHTML(t)],{type:"text/html"})})]);toast("Copié")}
+  catch(e){return copy(t)}
+}
 async function copy(t){
   try{await navigator.clipboard.writeText(t)}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();document.execCommand("copy");a.remove()}
   toast("Copié");
@@ -488,7 +493,7 @@ function renderList(){
   if(!curVisit()&&Date.now()-(DAYINFO.tried||0)>60000) loadDayInfo();
   $("#bscan").onclick=()=>go({name:"scan"}); $("#badd").onclick=()=>go({name:"edit"});
   if(all.length){const nM=all.filter(p=>p.mots&&p.mots[DAY]).length; bar.innerHTML=`<button class="btn pri" id="ball">Copier les mots du jour (${nM})</button>`;
-  $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot commencé aujourd'hui"); copy(t)};}
+  $("#ball").onclick=()=>{const t=allText(); if(!t)return toast("Aucun mot commencé aujourd'hui"); copyMot(t)};}
 }
 function allText(){return DB.patients.filter(p=>(!p.sortie||p.sortie>=DAY)&&vuOn(p,DAY)&&p.mots&&p.mots[DAY]).sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true})).map(p=>motText(p,DAY,true)).join("\n\n----------\n\n")}
 async function exportDay(){
@@ -586,7 +591,7 @@ function renderPatient(p){
   if($("#free")) $("#free").oninput=e=>{m.free=e.target.value;save()};
   app.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{const v=$("#newmis");v.value=b.dataset.q+" ";v.focus()});
   if($("#addmis")) $("#addmis").onclick=()=>{const v=$("#newmis").value.trim(); if(v){addMission(p,v);$("#newmis").value="";renderMis(p)}};
-  if($("#bcp")) $("#bcp").onclick=()=>copy(motText(p,DAY,false));
+  if($("#bcp")) $("#bcp").onclick=()=>copyMot(motText(p,DAY,false));
   const stc=m.status||"todo";
   bar.innerHTML=`<button class="btn${stc==="partial"?" on-part":""}" id="bpart">À compléter</button>${STEP.i<steps.length-1?`<button class="btn" id="bnextstep">${steps[STEP.i+1].t} ›</button>`:""}<button class="btn pri${stc==="done"?" on-done":""}" id="bdone">Mot fini ✓</button>`;
   if($("#bnextstep")) $("#bnextstep").onclick=()=>goStep(STEP.i+1);
@@ -947,7 +952,7 @@ function renderExport(){
   const upd=()=>{if(!$("#rprev")) return; try{$("#rprev").textContent=recapText(REC.from,REC.to)||"Aucun patient sur cette période."}catch(e){console.error(e);$("#rprev").textContent="Erreur dans le récap : "+e.message}};
   setTimeout(upd,0); loadRecap().then(upd);
   $("#xday").onchange=e=>{if(e.target.value){DAY=e.target.value;renderExport()}};
-  $("#xcopy").onclick=()=>{const t=allText();t?copy(t):toast("Aucun mot ce jour")};
+  $("#xcopy").onclick=()=>{const t=allText();t?copyMot(t):toast("Aucun mot ce jour")};
   $("#xfile").onclick=()=>{const t=allText(); if(!t) return toast("Aucun mot ce jour"); const body=`Mots du ${frFull(DAY)}\n\n`+t+"\n"; sendDrive(DAY,()=>dayHTML(DAY),DAY+".txt",body)};
   $("#rfrom").onchange=e=>{REC.from=e.target.value;loadRecap().then(upd)}; $("#rto").onchange=e=>{REC.to=e.target.value;loadRecap().then(upd)};
   $("#rcopy").onclick=()=>copy(recapText(REC.from,REC.to));
@@ -1409,6 +1414,11 @@ async function packText(t){
   catch(e){return "t"+encodeURIComponent(t)}
 }
 const SECT_RE=/^(Sur le plan|Préopératoire :|Imagerie|Rééducation|Autres)/;
+// Parties du mot, lignes mises en forme (même règle dans copie.html)
+function motBlocks(t){
+  return t.split("\n\n").map((blk,bi)=>blk.split("\n").map((l,i)=>bi===0&&/^(J-?\d|Intervention prévue)/.test(l)?`<b>${esc(l)}</b>`:i===0&&SECT_RE.test(l)?`<u>${esc(l)}</u>`:esc(l)));
+}
+function motHTML(t){return motBlocks(t).map(b=>b.map(l=>`<div>${l}</div>`).join("")).join("<div>&nbsp;</div>")}
 async function dayHTML(day){
   const ps=DB.patients.filter(p=>(!p.sortie||p.sortie>=day)&&vuOn(p,day)&&p.mots&&p.mots[day]).sort(byRoom);
   const dt=new Date(day+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
@@ -1420,8 +1430,8 @@ async function dayHTML(day){
     const st=status(p,day); const txt=motText(p,day,false); const link=COPY_URL+"#"+await packText(txt);
     h+=`<hr><p style="font-size:14pt;color:#1f5f8b;margin-bottom:2pt"><b>Ch. ${esc(p.chambre||"–")} – ${esc(pexp(p))}</b>${p.septique?' <span style="color:#9b2c2c">· septique</span>':""}</p>
     <p style="margin-top:0"><a href="${esc(link)}" style="color:#1f5f8b"><b>📋 Copier ce mot</b></a> <span style="color:${col[st]}">· ${ST[st].t}</span></p>`;
-    txt.split("\n\n").forEach((blk,bi)=>{const ls=blk.split("\n");
-      h+=`<p style="font-size:10.5pt;margin:4pt 0">`+ls.map((l,i)=>(bi===0&&i<ls.length&&/^(J-?\d|Intervention prévue)/.test(l))?`<b>${esc(l)}</b>`:(i===0&&SECT_RE.test(l))?`<u>${esc(l)}</u>`:esc(l)).join("<br>")+`</p>`});
+    // entre deux parties : un vrai paragraphe (une marge seule disparaît au copier-coller vers Orbis)
+    h+=motBlocks(txt).map(b=>`<p style="font-size:10.5pt;margin:0">${b.join("<br>")}</p>`).join(`<p style="font-size:10.5pt;margin:0">&nbsp;</p>`);
   }
   return h+`</body></html>`;
 }
@@ -1490,7 +1500,7 @@ document.addEventListener("visibilitychange",()=>{
   if(today()!==CURDAY){CURDAY=DAY=today();DAYINFO={resp:"",at:0,busy:false};REC.from=null;SCAN={rows:[],raw:[],busy:false};FILTER="all";SEARCH="";go({name:"list"})}
   else if(DAY<today()&&view.name==="list"){DAY=today();render()}
 });
-const VERSION="2026-12-28 v29";
+const VERSION="2026-12-28 v30";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
