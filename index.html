@@ -93,6 +93,10 @@ pre.mot{white-space:pre-wrap;font:12.5px/1.35 ui-monospace,Menlo,Consolas,monosp
 .empty{text-align:center;color:var(--mute);padding:30px 10px}
 .switch{display:flex;align-items:center;gap:8px;font-weight:600}
 .switch input{width:22px;height:22px}
+.hier{background:#fff8dc;border:1px solid #ead9a0;border-left:4px solid #e0b93a;border-radius:8px;padding:5px 9px;margin:5px 0;font-size:12.5px}
+.hier b{color:#7a5b00}
+.hier.big{padding:8px 11px;font-size:14px;line-height:1.38}
+.hier.big div{white-space:pre-wrap;margin-top:7px}
 .sep-card{border-color:#e7b9b9}
 .list button.opt{display:block;width:100%;text-align:left;margin:3px 0}
 </style>
@@ -212,7 +216,7 @@ function setUser(name){
   const first=!localStorage.getItem("motsq_p_"+slug(name));
   USER=ps.find(x=>slug(x)===slug(name)); localStorage.setItem(CUR_KEY,USER);
   if(first&&localStorage.getItem(KEY)&&ps.length===1){localStorage.setItem(dbKey(),localStorage.getItem(KEY));localStorage.removeItem(KEY)} // reprise des données d'avant les comptes
-  DB=load(); migrateVu(); if(!DB.gClientId) DB.gClientId=GOOGLE_CLIENT_ID; gToken=null; SCAN={rows:[],raw:[],busy:false}; go({name:"list"});
+  DB=load(); migrateVu(); rattacherTous(); if(!DB.gClientId) DB.gClientId=GOOGLE_CLIENT_ID; gToken=null; SCAN={rows:[],raw:[],busy:false}; go({name:"list"});
 }
 let DB = load();
 if(!DB.gClientId) DB.gClientId=GOOGLE_CLIENT_ID;
@@ -279,13 +283,16 @@ function rollMot(m,prev,day){
   m.free=""; // infos du jour : on repart à vide
   delete m.status; // chaque jour, le mot repart « à faire »
   delete m.sel.jeun; // vrai seulement le jour même
+  if(m.sel.sortie===ITEM.sortie.exit) delete m.sel.sortie; // « sortie ce jour » : toujours là, donc pas sorti
+  const nb=m.sel.pasbilan===0&&m.f.pasbilan&&m.f.pasbilan["d0:date"]; if(nb&&nb<=day) delete m.sel.pasbilan; // le bilan prévu est arrivé
+  const tr=m.sel.transit===1&&m.f.transit; if(tr&&/^\d+$/.test(tr["n0:jours"]||"")) tr["n0:jours"]=String(+tr["n0:jours"]+gap); // « depuis N jours » avance
   return m;
 }
 // Mot de départ du jour : copie du dernier mot (ou, pour un invité, celle envoyée par l'interne)
 function baseMot(p,day){
   const mots=p.mots||{};
   const prev=Object.keys(mots).filter(d=>d<day).sort().pop();
-  if(p.base&&(!prev||p.baseFor===day)) {const b=JSON.parse(JSON.stringify(p.base)); if(b.sel&&!isPreop(p,day)) dropPre(b); return b} // base reçue (invité, ou reprise de la visite d'un autre interne)
+  if(p.base&&(!prev||p.baseFor===day)) {const b=JSON.parse(JSON.stringify(p.base)); if(b.sel&&!isPreop(p,day)) dropPre(b); if(b.sel&&p.baseFor&&p.baseFor<day) rollMot(b,p.baseFor,day); return b} // base reçue (invité, ou reprise de la visite d'un autre interne)
   let m = prev? JSON.parse(JSON.stringify(mots[prev])) : {sel:{},f:{},sf:{},free:""};
   m.sel=m.sel||{};m.f=m.f||{};m.sf=m.sf||{}; delete m.t; delete m.by;
   if(!isPreop(p,day)) dropPre(m);
@@ -360,22 +367,32 @@ function header(p,day){
   return [...lines.reverse(),...plan].join("\n");
 }
 function lc(s){return s && !/^[A-Z]{2}/.test(s)? s[0].toLowerCase()+s.slice(1):s}
-function motText(p,day,withId){
-  const m=getMot(p,day,false); if(!m) return "";
-  const parts=[];
-  if(withId) parts.push(plabel(p));
-  const h=header(p,day); if(h) parts.push(h);
+// Mot découpé en parties [identifiant, texte] : "h" (première ligne), sections, "free" (infos de fin de mot)
+function motParts(p,day){
+  const m=getMot(p,day,false); if(!m) return [];
+  const parts=[], h=header(p,day); if(h) parts.push(["h",h]);
   SECTIONS.forEach(s=>{
     if(s.septic && !p.septique) return;
     if(s.preop && !isPreop(p,day)) return;
     const lines=[];
     s.items.forEach(it=>{const v=m.sel[it.id]; if(v===undefined||it.v[v]===undefined) return; const t=phrase(it,v,m.f[it.id]||{},p,day); if(t) lines.push(t);});
     const sf=(m.sf[s.id]||"").trim(); if(sf) lines.push(sf);
-    if(lines.length) parts.push(fill(s.title,m.f["_h"+s.id]||{},p,day)+"\n"+lines.join("\n"));
+    if(lines.length) parts.push([s.id,fill(s.title,m.f["_h"+s.id]||{},p,day)+"\n"+lines.join("\n")]);
   });
-  if((m.free||"").trim()) parts.push(m.free.trim());
-  return parts.join("\n\n");
+  if((m.free||"").trim()) parts.push(["free",m.free.trim()]);
+  return parts;
 }
+function motText(p,day,withId){
+  if(!getMot(p,day,false)) return "";
+  return [...(withId?[plabel(p)]:[]),...motParts(p,day).map(x=>x[1])].join("\n\n");
+}
+// Dernier mot non vide avant aujourd'hui : {j:jour, s:parties}. p.hier : le même, reçu de l'interne (invités, prise de main)
+function veilleOf(p){
+  const j=Object.keys(p.mots||{}).filter(d=>d<DAY).sort().reverse().find(d=>motParts(p,d).some(x=>x[0]!=="h"));
+  if(p.hier&&p.hier.s&&p.hier.j<DAY&&(!j||p.hier.j>j)) return p.hier;
+  return j?{j,s:motParts(p,j)}:null;
+}
+const jourTxt=j=>dayDiff(j,DAY)===1?"hier":"le "+fr(j);
 
 /* ================= UI helpers ================= */
 const $=s=>document.querySelector(s);
@@ -479,11 +496,14 @@ function renderList(){
     const st=status(p,DAY);
     const o=(p.ops||[]).length, pl=planOp(p,DAY);
     const mis=missionsOf(p).filter(m=>!m.done).length;
-    h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${!p.nom?' <span class="mute">(nom à compléter)</span>':""}${p.sortie?' <span class="badge b-mis">sortie</span>':""}${p.septique?' <span class="badge b-sep">sept.</span>':""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
+    h+=`<div class="prow st-${st}" data-id="${p.id}"><div class="room">${esc(p.chambre||"–")}</div><div class="info"><div class="nm">${esc(pname(p))}${!p.nom?' <span class="mute">(nom à compléter)</span>':""}${p.sortie?' <span class="badge b-mis">sortie</span>':""}${p.septique?' <span class="badge b-sep">sept.</span>':""}${p.chAvant&&p.chAvant.j===DAY?` <span class="badge b-mis">était ch. ${esc(p.chAvant.ch)}</span>`:""}${mis?` <span class="badge b-mis">${mis}✓</span>`:""}</div>
       <div class="sub">${o?(pl&&pl.date&&pl.date<=DAY?`<span style="color:#b3541e">${esc(opSummary(p,DAY))}</span>`:esc(opSummary(p,DAY))):`<span style="color:#b3541e">⚠️ Opéré(e) ou non : à renseigner</span>`}${p.mots&&p.mots[DAY]&&p.mots[DAY].by&&p.mots[DAY].by!==USER?` · <i>par ${esc(p.mots[DAY].by)}</i>`:""}</div></div><span class="badge ${ST[st].c}">${ST[st].t}</span></div>`;
   });
   h+=`</div>`;
+  const abs=GUEST||lecture||!all.length||DAY!==today()?[]:restants();
+  if(abs.length) h+=`<button class="link" id="babs" style="margin-left:4px">${abs.length} patient${abs.length>1?"s":""} de la dernière visite pas vu${abs.length>1?"s":""} sur les photos ›</button>`;
   app.innerHTML=h;
+  if($("#babs")) $("#babs").onclick=()=>go({name:"scan"});
   app.querySelectorAll(".prow").forEach(e=>e.onclick=()=>go({name:"patient",id:e.dataset.id}));
   app.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{FILTER=b.dataset.f;renderList()});
   if($("#search")) $("#search").oninput=e=>{SEARCH=e.target.value;const pos=e.target.selectionStart;renderList();const n=$("#search");n.focus();n.setSelectionRange(pos,pos)};
@@ -515,12 +535,13 @@ const SHORT={gen:"Général",pre:"Pré-op",inf:"Infectieux",bio:"Biologie",img:"
 let STEP={pid:null,i:0};
 function renderPatient(p){
   if(!p) return go({name:"list"});
-  if(STEP.pid!==p.id) STEP={pid:p.id,i:0};
+  const hier=veilleOf(p);
+  if(STEP.pid!==p.id) STEP={pid:p.id,i:hier&&status(p,DAY)!=="todo"?1:0}; // mot pas encore fait : on commence par celui de la veille
   setHeader(`${p.chambre?p.chambre+" · ":""}${pname(p)}`,{name:"list"});
   if(GUEST) $("#hdr").innerHTML=""; else {$("#hdr").innerHTML=`<button id="bed">Fiche</button>`; $("#bed").onclick=()=>go({name:"edit",id:p.id});}
   const m=getMot(p,DAY,true);
   const preop=isPreop(p,DAY), pl=planOp(p,DAY);
-  const steps=[...SECTIONS.filter(s=>!s.preop||preop).map(s=>({k:s.id,t:SHORT[s.id],s})),{k:"infos",t:"Infos +"},{k:"mis",t:"Missions"},{k:"prev",t:"Aperçu"}];
+  const steps=[...(hier?[{k:"hier",t:dayDiff(hier.j,DAY)===1?"Hier":fr(hier.j)}]:[]),...SECTIONS.filter(s=>!s.preop||preop).map(s=>({k:s.id,t:SHORT[s.id],s})),{k:"infos",t:"Infos +"},{k:"mis",t:"Missions"},{k:"prev",t:"Aperçu"}];
   if(STEP.i>=steps.length) STEP.i=0;
   const cur=steps[STEP.i];
   const has=st=>{if(st.s){if(st.s.septic&&!p.septique)return false;return st.s.items.some(it=>m.sel[it.id]!==undefined)||!!(m.sf[st.s.id]||"").trim()}
@@ -532,10 +553,14 @@ function renderPatient(p){
     <div class="row"><button class="btn sm pri" id="qdone" style="flex:1">Opéré(e) ✓</button><button class="btn sm" id="qlater" style="flex:1">Reporté / modifier</button></div></div>`;
   else if(STEP.i===0){ h+=`<div class="mute" style="margin:2px 4px 8px">${esc(opSummary(p,DAY))} <button class="link" id="qedit" style="display:inline;padding:0">modifier</button></div>`;
     if(preop) h+=`<div class="row" style="margin:0 0 10px">${pl?`<button class="btn sm" id="qdone" style="flex:1">Opéré(e) ✓</button><button class="btn sm" id="qlater" style="flex:1">Changer la date du bloc</button>`:`<button class="btn sm" data-qop="plan" style="flex:1">Bloc prévu</button><button class="btn sm" data-qop="op" style="flex:1">Opéré(e)</button>`}</div>`; }
-  if(m.copiedFrom&&STEP.i===0) h+=`<div class="mute" style="margin:2px 4px 10px">Repris du mot du ${fr(m.copiedFrom)} : ne modifiez que ce qui a changé.</div>`;
   h+=`<div class="pane">`;
-  if(cur.s){
-    const s=cur.s;
+  const avantTxt=id=>{const x=hier&&hier.s.find(y=>y[0]===id); return x?x[1]:""}; // même partie, la veille
+  if(cur.k==="hier"){
+    h+=`<div class="hier big"><b>📌 Mot d${dayDiff(hier.j,DAY)===1?"'hier":"u"} ${dayDiff(hier.j,DAY)===1?`(${fr(hier.j)})`:fr(hier.j)}</b>${hier.s.map(([k,t])=>{const [a,...r]=t.split("\n"); return `<div>${k==="h"||k==="free"?esc(t):`<b>${esc(a)}</b>\n${esc(r.join("\n"))}`}</div>`}).join("")}</div>
+      <div class="mute">Déjà repris pour aujourd'hui, avec les jours à jour. Ne modifiez que ce qui a changé.</div>`;
+  } else if(cur.s){
+    const s=cur.s, av=avantTxt(s.id).split("\n");
+    if(av.length>1) h+=`<div class="hier"><b>${maj(jourTxt(hier.j))} :</b> ${s.id==="bio"&&/\d/.test(av[0])?esc(av[0].replace(/^.*\((.*)\).*$/,"$1"))+" · ":""}${av.slice(1).map(esc).join(" · ")}</div>`;
     if(s.septic&&!p.septique){
       h+=`<div class="empty" style="padding:24px 8px">Ce patient n'est pas marqué septique.<br><br><button class="btn pri" id="sepon">Marquer septique</button></div>`;
     } else {
@@ -555,6 +580,7 @@ function renderPatient(p){
       h+=sf?`<div class="it"><div class="il">Texte libre</div><textarea rows="2" data-sf="${s.id}">${esc(sf)}</textarea></div>`:`<button class="link" id="addsf">+ Ajouter un texte libre</button>`;
     }
   } else if(cur.k==="infos"){
+    if(avantTxt("free")) h+=`<div class="hier"><b>${maj(jourTxt(hier.j))} :</b> <span style="white-space:pre-wrap">${esc(avantTxt("free"))}</span>${(m.free||"").trim()?"":`<br><button class="link" id="freeav">Reprendre ce texte</button>`}</div>`;
     h+=`<div class="il">Infos supplémentaires (fin du mot)</div><textarea id="free" rows="5" placeholder="Tout ce qui n'est pas dans les choix…">${esc(m.free||"")}</textarea>`;
   } else if(cur.k==="mis"){
     h+=`<div class="il">Missions de l'après-midi</div><div id="mlist"></div><div class="chips" style="margin-top:10px">${QUICK.map(q=>`<button class="chip sm" data-q="${esc(q)}">${esc(q)}</button>`).join("")}</div><div class="row" style="margin-top:8px"><input id="newmis" placeholder="Nouvelle mission…" style="flex:1"><button class="btn sm" id="addmis">Ajouter</button></div>`;
@@ -588,6 +614,7 @@ function renderPatient(p){
   });
   bindFields(m,()=>{save();refresh()});
   app.querySelectorAll("[data-sf]").forEach(t=>t.oninput=()=>{m.sf[t.dataset.sf]=t.value;save()});
+  if($("#freeav")) $("#freeav").onclick=()=>{m.free=avantTxt("free");save();renderPatient(p)};
   if($("#free")) $("#free").oninput=e=>{m.free=e.target.value;save()};
   app.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>{const v=$("#newmis");v.value=b.dataset.q+" ";v.focus()});
   if($("#addmis")) $("#addmis").onclick=()=>{const v=$("#newmis").value.trim(); if(v){addMission(p,v);$("#newmis").value="";renderMis(p)}};
@@ -714,10 +741,10 @@ function renderEdit(p){
   const commit=()=>{ // n'écrit que les champs de la fiche : le mot a pu être mis à jour entre-temps par un invité
     if(opsChanged) touchOps(p);
     p.vu=DAY;
-    const same=isNew&&p.nom?known().find(x=>normN(x.nom)===normN(p.nom)&&normN(x.prenom)===normN(p.prenom)&&!vuOn(x,DAY)):null;
+    const same=isNew&&p.nom?DB.patients.find(x=>recent(x)&&normN(x.nom)===normN(p.nom)&&normN(x.prenom)===normN(p.prenom)&&!vuOn(x,DAY)):null;
     if(same){ // déjà suivi un jour précédent : on reprend sa fiche et son mot
       if(p.chambre) same.chambre=p.chambre; if(p.sexe) same.sexe=p.sexe; if(opsChanged){same.ops=p.ops;same.opsT=p.opsT}
-      same.vu=DAY; save(); toast("Déjà suivi : dernier mot repris"); return same.id; }
+      remettre(same); save(); toast("Déjà suivi : dernier mot repris"); return same.id; }
     const live=isNew?null:DB.patients.find(x=>x.id===view.id)||DB.patients.find(x=>x.id===p.id);
     if(!live&&GUEST) return view.id; // retiré de la visite entre-temps
     if(!live){DB.patients.push(p);save();return p.id}
@@ -841,36 +868,108 @@ function consolidate(cands){
 }
 function lev(a,b){const d=Array.from({length:a.length+1},(_,i)=>[i]);for(let j=1;j<=b.length;j++)d[0][j]=j;for(let i=1;i<=a.length;i++)for(let j=1;j<=b.length;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return d[a.length][b.length]}
 const normN=x=>noAcc(x).toUpperCase().replace(/[^A-Z ]/g,"").trim();
-function findMatch(name,ch){
-  const nm=splitName(name), N=normN(nm.nom), P=normN(nm.prenom);
-  let best=null,score=99;
-  known().forEach(p=>{
-    if(p.nom){const d=lev(N,normN(p.nom))+(P&&p.prenom&&P[0]!==normN(p.prenom)[0]?2:0); if(d<score&&d<=Math.max(1,Math.floor(N.length/4))){best=p;score=d}}
-    else if(String(p.chambre).toUpperCase()===ch&&p.ini&&p.ini===initials(nm.nom,nm.prenom)&&score>0){best=p;score=0.5}
-  });
-  return best;
+/* Retrouver un patient d'un jour à l'autre : par son nom et son prénom, jamais par la chambre (elle change). */
+const words=x=>normN(String(x||"").replace(/[-'’]/g," ")).replace(/ +/g," ");
+const debut=(a,b)=>(a+" ").startsWith(b+" ")||(b+" ").startsWith(a+" "); // « DUPONT » et « DUPONT MARTIN »
+// 0 = identique, 99 = pas la même personne. Petites fautes de lecture acceptées, mais le prénom doit aussi correspondre (couples, fratries)
+function nameScore(nom,pre,nom2,pre2){
+  const N=words(nom), M=words(nom2), P=words(pre), Q=words(pre2); if(!N||!M) return 99;
+  const n=Math.min(N.length,M.length); let d=lev(N,M), tol=n<=3?0:Math.max(1,Math.floor(n/4));
+  if(P&&Q&&n>3&&debut(N,M)) d=Math.min(d,1);
+  if(d>tol) return 99;
+  if(!P||!Q) return d+0.5;
+  const e=debut(P,Q)?0:lev(P,Q);
+  return e>Math.max(1,Math.floor(Math.min(P.length,Q.length)/3))?99:d+e/2;
 }
+const lastSeen=p=>[p.vu||"",lastMot(p,DAY)].sort().pop();
+// Peut encore être dans le service : vu depuis moins de 30 jours, et pas sorti depuis plus de 2 jours
+function recent(p){const v=lastSeen(p); return !!v&&dayDiff(v,DAY)<=30&&!(p.sortie&&p.sortie>v&&dayDiff(p.sortie,DAY)>2)}
+const plein=m=>!!m&&(!!m.status||Object.keys(m.sel||{}).length>0||!!(m.free||"").trim()||Object.values(m.sf||{}).some(x=>(x||"").trim()));
+function remettre(p){p.vu=DAY; if(p.sortie&&p.sortie<=DAY) delete p.sortie} // sur la liste du jour, même s'il avait été noté sorti
+// Patients de la dernière visite, pas sur la liste du jour et pas annoncés sortants
+function restants(){
+  const pris=new Set(SCAN.rows.map(r=>r.known).filter(Boolean));
+  const vus=DB.patients.filter(p=>p.vu===DAY||pris.has(p.id)), av=DB.patients.filter(p=>p.vu&&p.vu<DAY), last=av.map(p=>p.vu).sort().pop();
+  return av.filter(p=>p.vu===last&&!pris.has(p.id)&&!(p.sortie&&p.sortie>p.vu)&&!vus.some(q=>nameScore(p.nom,p.prenom,q.nom,q.prenom)<=1)).sort(byRoom);
+}
+// Même patient enregistré deux fois (ex. noté « sorti » par erreur puis rescanné) : la fiche du jour récupère mots et intervention. Rien n'est effacé.
+function rattacher(p){
+  if(!p.nom||!p.prenom) return;
+  DB.patients.filter(q=>q!==p&&q.vu!==DAY&&q.nom&&q.prenom&&recent(q)&&nameScore(p.nom,p.prenom,q.nom,q.prenom)<=(lastMot(p,DAY)?0:1)).forEach(q=>{
+    let n=0; p.mots=p.mots||{};
+    Object.keys(q.mots||{}).forEach(d=>{if(d<DAY&&plein(q.mots[d])&&!plein(p.mots[d])){p.mots[d]=JSON.parse(JSON.stringify(q.mots[d]));n++}});
+    if(!(p.ops||[]).length&&(q.ops||[]).length){p.ops=JSON.parse(JSON.stringify(q.ops));p.opsT=q.opsT||0}
+    if(q.septique&&n&&!plein(p.mots[DAY])) p.septique=true;
+    if(!p.sexe) p.sexe=q.sexe;
+    if(n&&p.mots[DAY]&&!plein(p.mots[DAY])) delete p.mots[DAY]; // ouvert à vide : il repartira du mot de la veille
+  });
+}
+function rattacherTous(){if(GUEST||!USER||DAY!==today()) return; const a=JSON.stringify(DB); active().forEach(rattacher); if(JSON.stringify(DB)!==a) saveRaw()}
+// Relie chaque ligne lue au bon patient ; en cas de doute (r.maybe), on demande
+function matchRows(){
+  const rows=SCAN.rows.filter(r=>!r.off), used=new Set(), pairs=[], cands=DB.patients.filter(p=>vuOn(p,DAY)||recent(p));
+  rows.forEach(r=>{
+    r.known=r.forced||null; r.maybe=null; if(r.known){used.add(r.known);return}
+    const nm=splitName(r.name);
+    cands.forEach(p=>{
+      let s=p.nom?nameScore(nm.nom,nm.prenom,p.nom,p.prenom):String(p.chambre).toUpperCase()===r.ch&&p.ini&&p.ini===initials(nm.nom,nm.prenom)?0.5:99;
+      if(s<99&&s>0&&r.sexe&&p.sexe&&r.sexe!==p.sexe) s=99; // nom un peu différent et sexe différent : on demande
+      if(s<99) pairs.push({r,p,s:s+(vuOn(p,DAY)?0:0.04)+(Object.values(p.mots||{}).some(plein)?0:0.03)+(String(p.chambre).toUpperCase()===r.ch?0:0.01)});
+    });
+  });
+  pairs.sort((a,b)=>a.s-b.s||(lastSeen(b.p)>lastSeen(a.p)?1:-1)).forEach(({r,p})=>{if(!r.known&&!used.has(p.id)){r.known=p.id;used.add(p.id)}});
+  rows.filter(r=>!r.known&&!r.non).forEach(r=>{
+    const nm=splitName(r.name), N=words(nm.nom), P=words(nm.prenom);
+    const c=cands.find(p=>{ if(used.has(p.id)||!p.nom) return false; const M=words(p.nom), Q=words(p.prenom), d=lev(N,M), n=Math.min(N.length,M.length);
+      return d<=Math.max(1,Math.floor(n/4))||String(p.chambre).toUpperCase()===r.ch&&(d<=Math.floor(n/2)||!!P&&!!Q&&lev(P,Q)<=1)});
+    if(c) r.maybe=c.id;
+  });
+}
+// Ajoute les patients d'une photo à ceux des photos précédentes
 function mergeRows(list){
-  list.forEach(r=>{const k=r.ch; const ex=SCAN.rows.find(x=>k?x.ch===k:normN(x.name)===normN(r.name)); if(!ex){
-    const known=findMatch(r.name,k);
-    r.known=known?known.id:null; r.moved=!!known&&!!k&&String(known.chambre).toUpperCase()!==k; r.same=!!known&&!r.moved; r.on=!(r.same&&vuOn(known,DAY)); SCAN.rows.push(r);}});
+  const V=r=>r.votes||2;
+  list.forEach(r=>{
+    const a=splitName(r.name);
+    const ex=SCAN.rows.find(x=>{const b=splitName(x.name); return nameScore(a.nom,a.prenom,b.nom,b.prenom)<99}); // déjà sur une autre photo
+    if(ex){
+      if(!ex.edit){ if(r.ch&&(!ex.ch||V(r)>V(ex))) ex.ch=r.ch; if(V(r)>V(ex)) ex.name=r.name }
+      if(!ex.sexe) ex.sexe=r.sexe; ex.votes=Math.max(V(r),V(ex)); return;
+    }
+    const lit=r.ch&&SCAN.rows.find(x=>x.ch===r.ch&&!x.off);
+    if(lit&&!lit.edit&&(V(r)===1)!==(V(lit)===1)){ if(V(lit)===1) Object.assign(lit,r); return } // même lit : la lecture isolée est un nom déformé
+    SCAN.rows.push(r);
+  });
+  matchRows();
   SCAN.rows.sort((a,b)=>a.ch.localeCompare(b.ch,"fr",{numeric:true}));
 }
 function renderScan(){
   setHeader("Plan du service",{name:"list"}); $("#hdr").innerHTML="";
-  const seen=new Set(SCAN.rows.map(r=>r.known).filter(Boolean));
-  const gone=SCAN.rows.length?known().filter(p=>!seen.has(p.id)):[];
-  let h=`<div class="card"><div class="mute">Prenez une ou plusieurs photos du plan (imprimé ou écran). La lecture se fait sur le téléphone : rien n'est envoyé sur internet, et la photo n'est pas conservée.</div>
-    <div class="row" style="margin-top:8px"><label class="btn pri" style="flex:1;text-align:center">📷 Prendre / ajouter une photo<input type="file" id="ph" accept="image/*" capture="environment" multiple hidden></label></div>
-    <div class="row" style="margin-top:6px"><label class="btn sm" style="flex:1;text-align:center">Choisir dans la galerie<input type="file" id="ph2" accept="image/*" multiple hidden></label></div>
-    <div id="prog" class="mute" style="margin-top:6px">${SCAN.busy?"Lecture en cours…":SCAN.raw.length?SCAN.raw.length+" photo(s) lue(s).":""}</div></div>`;
-  if(SCAN.rows.length){
-    h+=`<div class="card"><h2>Patients trouvés (${SCAN.rows.length})</h2><div class="mute">Cochez ceux à ajouter ou mettre à jour. Corrigez si besoin.</div>`;
-    SCAN.rows.forEach((r,i)=>{h+=`<div class="row item"><input type="checkbox" data-on="${i}" ${r.on?"checked":""} style="width:22px;height:22px"><input data-ch="${i}" value="${esc(r.ch)}" style="width:70px"><input data-ini="${i}" value="${esc(r.name)}" style="flex:1;min-width:0"></div><div class="mute" style="margin:-4px 0 4px 30px">${r.same?"déjà suivi : mot de la veille repris":r.moved?"déjà suivi, change de chambre ("+esc(DB.patients.find(x=>x.id===r.known).chambre)+" → "+esc(r.ch)+")":"nouveau patient"}${r.ch?"":' · <span style="color:#b3541e">chambre non lue, à compléter</span>'}</div>`});
+  const P=id=>DB.patients.find(x=>x.id===id), idx=SCAN.rows.map((r,i)=>i).filter(i=>!SCAN.rows[i].off);
+  const la=i=>{const p=P(SCAN.rows[i].known); return !!p&&vuOn(p,DAY)&&known().includes(p)&&String(p.chambre).toUpperCase()===SCAN.rows[i].ch}; // déjà sur la liste du jour, rien à changer
+  const deja=idx.filter(la), rows=idx.filter(i=>!la(i)), nouv=rows.filter(i=>!SCAN.rows[i].known);
+  const bouge=rows.filter(i=>{const p=P(SCAN.rows[i].known),c=SCAN.rows[i].ch; return p&&c&&p.chambre&&String(p.chambre).toUpperCase()!==c});
+  const gone=SCAN.rows.length||active().length?restants():[]; // avant la photo du jour, aucun ancien patient visible
+  const s=n=>n>1?"s":"";
+  let h=`<div class="card"><div class="mute">Prenez autant de photos que nécessaire : elles s'additionnent, et chaque patient est retrouvé par son nom même s'il a changé de chambre. Tout se lit sur le téléphone, rien n'est envoyé.</div>
+    <div class="row" style="margin-top:8px"><label class="btn pri" style="flex:1;text-align:center">📷 ${SCAN.raw.length?"Ajouter une autre photo":"Prendre une photo"}<input type="file" id="ph" accept="image/*" capture="environment" multiple hidden></label></div>
+    <div class="row" style="margin-top:6px"><label class="btn sm" style="flex:1;text-align:center">Choisir dans la galerie (plusieurs à la fois)<input type="file" id="ph2" accept="image/*" multiple hidden></label></div>
+    <div id="prog" class="mute" style="margin-top:6px">${SCAN.busy?"Lecture en cours…":SCAN.raw.length?`${SCAN.raw.length} photo${s(SCAN.raw.length)} lue${s(SCAN.raw.length)}.`:""}</div></div>`;
+  const line=i=>{const r=SCAN.rows[i], p=P(r.known), mb=P(r.maybe), v=p&&veilleOf(p), dbl=r.ch&&idx.some(k=>k!==i&&SCAN.rows[k].ch===r.ch);
+    const etat=p?(p.nom&&!r.nomEdit&&words(r.name)!==words(pname(p))?`reconnu : <b>${esc(pname(p))}</b> · `:"")+(bouge.includes(i)?`<b style="color:var(--acc)">ch. ${esc(p.chambre)} → ${esc(r.ch)}</b> · `:"")+(vuOn(p,DAY)?"déjà dans la liste du jour":v?`mot d${dayDiff(v.j,DAY)===1?"'hier":"u "+fr(v.j)} repris`:"déjà connu, pas encore de mot"):`<b style="color:var(--warn)">nouveau</b>`;
+    return `<div class="item"><div class="row" style="flex-wrap:nowrap"><input data-ch="${i}" value="${esc(r.ch)}" style="width:56px"><input data-ini="${i}" value="${esc(r.name)}" style="flex:1;min-width:0"><button class="btn sm" data-off="${i}" title="Retirer">✕</button></div>
+      <div class="mute" style="margin:2px 0 0 4px">${etat}${r.ch?"":' · <span style="color:var(--warn)">chambre non lue, à compléter</span>'}${dbl?' · <span style="color:var(--warn)">même lit qu\'un autre patient, à vérifier</span>':""}</div>
+      ${mb&&!p?`<div class="hier">Est-ce <b>${esc(pname(mb))}</b> (ch. ${esc(mb.chambre||"–")}) ? <button class="btn sm" data-oui="${i}">Oui</button> <button class="btn sm" data-non="${i}">Non</button></div>`:""}</div>`};
+  if(idx.length){
+    h+=`<div class="card"><h2>${idx.length} patient${s(idx.length)} sur les photos</h2><div class="mute">${[[rows.length-nouv.length,"repris"],[bouge.length,"dans une autre chambre"],[nouv.length,"nouveau"+(nouv.length>1?"x":"")],[deja.length,"déjà dans la liste"]].filter(x=>x[0]).map(x=>x.join(" ")).join(" · ")}. Rien à cocher : corrigez seulement une erreur de lecture.</div>${rows.map(line).join("")}`;
+    if(deja.length) h+=`<details class="item"><summary class="mute">Déjà dans la liste du jour (${deja.length})</summary>${deja.map(line).join("")}</details>`;
     h+=`</div>`;
-    if(gone.length){h+=`<div class="card"><h2>Absents des photos</h2><div class="mute">Ils ne sont plus sur le plan : décochez ceux qui sont encore là.</div>`;gone.forEach(p=>h+=`<label class="row item"><input type="checkbox" data-gone="${p.id}" checked style="width:22px;height:22px"> Ch. ${esc(p.chambre)} · ${esc(pname(p))}</label>`);h+=`</div>`}
-    h+=`<div class="card"><details><summary class="mute">Texte lu (vérification)</summary><pre class="mot">${esc(SCAN.raw.join("\n\n—\n\n"))}</pre></details></div>`;
   }
+  if(gone.length){
+    h+=`<div class="card"><h2>Pas vus sur les photos (${gone.length})</h2><div class="mute">Présents à la dernière visite. S'il manque une photo, ajoutez-la. S'ils sont partis, rien à faire : leurs mots restent dans l'historique.</div>`;
+    gone.forEach(p=>h+=`<div class="row item" style="flex-wrap:nowrap"><span style="flex:1;min-width:0">${esc(p.chambre||"–")} · ${esc(pname(p))}</span><button class="btn sm" data-la="${p.id}">Toujours là</button></div>`);
+    h+=`</div>`;
+  }
+  if(SCAN.raw.length) h+=`<div class="card"><details><summary class="mute">Texte lu (vérification)</summary><pre class="mot">${esc(SCAN.raw.join("\n\n—\n\n"))}</pre></details></div>`;
   app.innerHTML=h;
   const onFiles=async e=>{
     const files=[...e.target.files]; if(!files.length) return;
@@ -888,22 +987,31 @@ function renderScan(){
     SCAN.busy=false; renderScan();
   };
   $("#ph").onchange=onFiles; $("#ph2").onchange=onFiles;
-  app.querySelectorAll("[data-on]").forEach(c=>c.onchange=()=>SCAN.rows[+c.dataset.on].on=c.checked);
-  app.querySelectorAll("[data-ch]").forEach(c=>c.oninput=()=>SCAN.rows[+c.dataset.ch].ch=c.value.trim().toUpperCase());
-  app.querySelectorAll("[data-ini]").forEach(c=>c.oninput=()=>SCAN.rows[+c.dataset.ini].name=c.value.trim());
-  bar.innerHTML=SCAN.rows.length?`<button class="btn" id="sreset">Recommencer</button><button class="btn pri" id="sok">Mettre à jour la liste</button>`:"";
-  if(!SCAN.rows.length) return;
+  const again=()=>{const y=window.scrollY; matchRows(); renderScan(); window.scrollTo(0,y)};
+  app.querySelectorAll("[data-off]").forEach(c=>c.onclick=()=>{SCAN.rows[+c.dataset.off].off=true;again()});
+  app.querySelectorAll("[data-oui]").forEach(c=>c.onclick=()=>{const r=SCAN.rows[+c.dataset.oui];r.forced=r.maybe;again()});
+  app.querySelectorAll("[data-non]").forEach(c=>c.onclick=()=>{SCAN.rows[+c.dataset.non].non=true;again()});
+  app.querySelectorAll("[data-ch]").forEach(c=>c.oninput=()=>{const r=SCAN.rows[+c.dataset.ch];r.ch=c.value.trim().toUpperCase();r.edit=true});
+  app.querySelectorAll("[data-ini]").forEach(c=>{c.oninput=()=>{const r=SCAN.rows[+c.dataset.ini];r.name=c.value.trim();r.edit=r.nomEdit=true}; c.onchange=()=>setTimeout(()=>{if(view.name==="scan"&&!SCAN.busy) again()},150)}); // nom corrigé : on cherche à nouveau son mot
+  app.querySelectorAll("[data-la]").forEach(c=>c.onclick=()=>{const p=P(c.dataset.la); remettre(p); save(); toast(pname(p)+" : dernier mot repris"); again(); if(curVisit()) prefillFromVeille()});
+  bar.innerHTML=idx.length&&!SCAN.busy?`<button class="btn" id="sreset">Recommencer</button><button class="btn pri" id="sok">Mettre à jour la liste</button>`:"";
+  if(!$("#sok")) return;
   $("#sreset").onclick=()=>{SCAN={rows:[],raw:[],busy:false};renderScan()};
   $("#sok").onclick=()=>{
-    let add=0,out=0; const tomorrow=iso(new Date(Date.now()+864e5));
-    SCAN.rows.filter(r=>r.on&&(r.ch||r.name)).forEach(r=>{
-      const nm=splitName(r.name);
-      const cur=r.known&&DB.patients.find(x=>x.id===r.known);
-      if(cur){cur.vu=DAY; if(r.ch) cur.chambre=r.ch; if(!cur.nom){cur.nom=nm.nom;cur.prenom=nm.prenom} return;}
+    matchRows(); let add=0,rep=0;
+    SCAN.rows.filter(r=>!r.off&&(r.ch||r.name)).forEach(r=>{
+      const nm=splitName(r.name), cur=r.known&&P(r.known);
+      if(cur){
+        if(!vuOn(cur,DAY)) rep++;
+        remettre(cur);
+        if(r.ch&&String(cur.chambre).toUpperCase()!==r.ch){if(cur.chambre) cur.chAvant={ch:cur.chambre,j:DAY}; cur.chambre=r.ch}
+        if((!cur.nom||r.nomEdit)&&nm.nom){cur.nom=nm.nom;cur.prenom=nm.prenom;cur.ini=initials(nm.nom,nm.prenom)}
+        return;
+      }
       DB.patients.push({id:uid(),chambre:r.ch,nom:nm.nom,prenom:nm.prenom,ini:initials(nm.nom,nm.prenom),sexe:r.sexe||"",ops:[],missions:[],mots:{},septique:false,vu:DAY}); add++;
     });
-    app.querySelectorAll("[data-gone]").forEach(c=>{const p=DB.patients.find(x=>x.id===c.dataset.gone); if(!p) return; if(c.checked){p.sortie=DAY;out++} else p.vu=DAY});
-    save(); SCAN={rows:[],raw:[],busy:false}; go({name:"list"}); afterScan(); toast(add?`${add} nouveau(x) : ouvrez-les pour indiquer opéré, bloc prévu ou non opéré`:`${out} sorti(s)`);
+    active().forEach(rattacher); // un patient absent des photos n'est jamais noté « sorti » : il n'est simplement pas dans la liste du jour
+    save(); SCAN={rows:[],raw:[],busy:false}; go({name:"list"}); afterScan(); toast([rep?`${rep} repris de la dernière visite`:"",add?`${add} nouveau${add>1?"x":""}`:""].filter(Boolean).join(", ")||"Liste à jour");
   };
 }
 
@@ -1011,12 +1119,14 @@ function recapText(from,to){
   const ps=(REC.list||DB.patients).filter(p=>{const ds=Object.keys(p.mots||{}).filter(d=>d>=from&&d<=to);return ds.length||(!p.sortie||p.sortie>from)&&(p.ops||[]).some(o=>o.prevu||o.date&&o.date<=to)})
     .sort((a,b)=>String(a.chambre).localeCompare(String(b.chambre),"fr",{numeric:true}));
   if(!ps.length) return "";
+  const lastVu=REC.list?"":ps.map(p=>p.vu||"").sort().pop(), sortieDe=p=>p.sortie||(lastVu&&p.vu&&p.vu<lastVu?nextDay(p.vu):""); // hors ligne : plus sur le plan = parti
   const out=[`RÉCAP DE LA SEMAINE DU ${frFull(from)} AU ${frFull(to)}\n${ps.length} patient${ps.length>1?"s":""}`];
   ps.forEach(p=>{ try{
     p.ops=p.ops||[]; p.missions=p.missions||[];
     const L=[`${plabel(p)}${p.septique?" – SEPTIQUE":""}`];
     (p.ops||[]).forEach(o=>{const c=opLine(o).c, e=p.sexe==="F"?"e":""; L.push(isPlanned(o,to)?`Intervention prévue ${o.date?"le "+frFull(o.date):"(date à définir)"} : ${o.label}${c}`:`${o.motif?`Hospitalisé${e}${o.label?" pour "+lc(o.label):""}`:o.label}${c}${o.date?" le "+frFull(o.date):""}`)});
-    if(p.sortie&&p.sortie<=iso(new Date(new Date(to+"T12:00:00").getTime()+864e5))){const d=iso(new Date(new Date(p.sortie+"T12:00:00").getTime()-864e5));L.push(`Sorti${p.sexe==="F"?"e":""} le ${frFull(d)}`)}
+    const so=sortieDe(p);
+    if(so&&so<=iso(new Date(new Date(to+"T12:00:00").getTime()+864e5))){const d=iso(new Date(new Date(so+"T12:00:00").getTime()-864e5));L.push(`Sorti${p.sexe==="F"?"e":""} le ${frFull(d)}`)}
     else{const o=curOp(p,to); L.push(`Toujours hospitalisé${p.sexe==="F"?"e":""}${isPreop(p,to)?", non opéré"+(p.sexe==="F"?"e":""):""}${o&&o.date?" (J"+dayDiff(o.date,to)+")":""}`)}
     L.push(...weekFacts(p,from,to));
     const ms=(p.missions||[]).filter(m=>m.date<=to&&(m.done?(m.doneOn||m.date)>=from:true));
@@ -1115,7 +1225,7 @@ function noteCreated(p){ // un mot simplement ouvert (copie de la veille) n'est 
   const S=V.sent[p.id]=V.sent[p.id]||{}; if(!S.m) S.m=JSON.stringify(recOf(p,"m"));
 }
 function metaOf(){
-  return active().map(p=>({id:p.id,chambre:p.chambre,nom:p.nom,prenom:p.prenom,ini:p.ini,sexe:p.sexe,septique:!!p.septique,ops:p.ops||[],opsT:p.opsT||0,base:baseMot(p,DAY)}));
+  return active().map(p=>({id:p.id,chambre:p.chambre,nom:p.nom,prenom:p.prenom,ini:p.ini,sexe:p.sexe,septique:!!p.septique,ops:p.ops||[],opsT:p.opsT||0,base:baseMot(p,DAY),hier:veilleOf(p)}));
 }
 // L'intervention saisie par un invité passe par une fiche à part, « ops:<patient> », que le script range comme les autres.
 // L'interne la recopie dans sa liste ; la saisie la plus récente (opsT) l'emporte.
@@ -1342,8 +1452,7 @@ async function prefillFromVeille(){
   let n=0;
   active().forEach(p=>{
     if(p.veille===e.jour) return;
-    const N=normN(p.nom||""), P=normN(p.prenom||"");
-    let q=e.meta.find(m=>{const M=normN(m.nom||"");return M&&lev(N,M)<=Math.max(1,Math.floor(N.length/4))&&(!P||!m.prenom||normN(m.prenom)[0]===P[0])});
+    let q=e.meta.map(m=>({m,s:m.id===p.id?-1:nameScore(p.nom,p.prenom,m.nom,m.prenom)})).filter(x=>x.s<99).sort((a,b)=>a.s-b.s).map(x=>x.m)[0];
     if(!q) return; q=withOps(q,recs);
     const r=recs[q.id]||{};
     if(q.id!==p.id&&!DB.patients.some(x=>x.id===q.id)){ if(view.id===p.id) view.id=q.id; p.id=q.id; } // même identité d'un jour à l'autre
@@ -1355,7 +1464,7 @@ async function prefillFromVeille(){
     p.mots=p.mots||{};
     const last=Object.keys(p.mots).filter(d=>d<DAY).sort().pop();
     if(r.m&&(!last||last<e.jour)&&!p.mots[DAY]) p.mots[e.jour]={...r.m.v.mot};
-    else if(!r.m&&q.base&&(!last||last<e.jour)&&!p.mots[DAY]){const b=JSON.parse(JSON.stringify(q.base)); b.sel=b.sel||{};b.f=b.f||{};b.sf=b.sf||{}; p.base=rollMot(b,e.jour,DAY);p.baseFor=DAY}
+    else if(!r.m&&q.base&&(!last||last<e.jour)&&!p.mots[DAY]){const b=JSON.parse(JSON.stringify(q.base)); b.sel=b.sel||{};b.f=b.f||{};b.sf=b.sf||{}; p.base=rollMot(b,e.jour,DAY);p.baseFor=DAY; if(q.hier) p.hier=q.hier}
     p.veille=e.jour; n++;
   });
   saveRaw(); return n;
@@ -1449,12 +1558,12 @@ function renderHisto(){
   setHeader("Historique",{name:"more"}); $("#hdr").innerHTML=""; bar.innerHTML="";
   const T=today(), days=[...new Set(DB.patients.flatMap(p=>Object.keys(p.mots||{})))].filter(d=>d<T).sort().reverse();
   const of=d=>DB.patients.filter(p=>p.mots&&p.mots[d]).sort(byRoom);
-  const back=known().filter(p=>p.vu&&p.vu<T), last=back.map(p=>p.vu).sort().pop(), again=back.filter(p=>p.vu===last);
+  const again=DAY===T?restants():[], last=again.length?again[0].vu:"";
   app.innerHTML=(days.length?`<div class="card">${days.map(d=>`<details class="item" data-d="${d}"><summary><b>${frFull(d)}</b> <span class="mute">${of(d).length} mot${of(d).length>1?"s":""}</span></summary><div></div></details>`).join("")}</div>`:`<div class="empty">Aucun mot des jours précédents.</div>`)
     +(again.length&&!active().length&&DAY===T?`<div class="card"><div class="mute">Pas de photo possible aujourd'hui ?</div><button class="btn sm" id="bprev" style="margin-top:4px">Reprendre les ${again.length} patients du ${fr(last)}</button></div>`:"");
   app.querySelectorAll("[data-d]").forEach(e=>e.ontoggle=()=>{const box=e.lastElementChild; if(!e.open||box.innerHTML) return;
     box.innerHTML=of(e.dataset.d).map(p=>`<details style="margin:5px 0 0 8px"><summary>${esc(p.chambre?p.chambre+" · ":"")}${esc(pname(p))}</summary><pre class="mot" style="margin-top:4px">${esc(motText(p,e.dataset.d,false)||"(mot vide)")}</pre></details>`).join("")});
-  if($("#bprev")) $("#bprev").onclick=()=>{again.forEach(p=>p.vu=T);save();go({name:"list"});afterScan()};
+  if($("#bprev")) $("#bprev").onclick=()=>{again.forEach(remettre);save();go({name:"list"});afterScan()};
 }
 
 /* ---------- Plus ---------- */
@@ -1500,12 +1609,13 @@ document.addEventListener("visibilitychange",()=>{
   if(today()!==CURDAY){CURDAY=DAY=today();DAYINFO={resp:"",at:0,busy:false};REC.from=null;SCAN={rows:[],raw:[],busy:false};FILTER="all";SEARCH="";go({name:"list"})}
   else if(DAY<today()&&view.name==="list"){DAY=today();render()}
 });
-const VERSION="2026-12-28 v30";
+const VERSION="2026-12-29 v31";
 if("serviceWorker" in navigator && location.protocol==="https:"){
   navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(r=>{r.update();document.addEventListener("visibilitychange",()=>{if(!document.hidden)r.update()})});
   let reloaded=false; navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;if(view.name==="list")location.reload()});
 }
 async function forceUpdate(){try{const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.unregister()));const ks=await caches.keys();await Promise.all(ks.map(k=>caches.delete(k)))}catch(e){} location.replace(location.pathname+"?v="+Date.now())}
+rattacherTous();
 render();
 </script>
 </body>
